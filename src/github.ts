@@ -53,9 +53,9 @@ export function pages<A>(path: string, schema: Schema.ConstraintDecoder<A>) {
   return api(["--paginate", "--slurp", path], Schema.Array(Schema.Array(schema))).flat();
 }
 
-export function main(run: () => void) {
+export async function main(run: () => void | Promise<void>) {
   try {
-    run();
+    await run();
   } catch (error) {
     log(`Redline failed: ${safeText(errorMessage(error))}`);
     process.exitCode = 1;

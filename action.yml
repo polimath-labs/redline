@@ -21,22 +21,56 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Version
+      id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
+        echo "value=$version" >> "$GITHUB_OUTPUT"
+        if [[ -f "$GITHUB_ACTION_PATH/dist/redline.mjs" ]]; then
+          echo "local=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "local=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: actions/cache@v4
+      id: cache
+      if: steps.version.outputs.local != 'true'
+      with:
+        path: ${{ runner.temp }}/redline-bundle
+        key: redline-bundle-${{ steps.version.outputs.value }}
+
+    - name: Download bundle
+      id: bundle
+      shell: bash
+      env:
+        VERSION: ${{ steps.version.outputs.value }}
+        LOCAL: ${{ steps.version.outputs.local }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        if [[ "$LOCAL" == "true" ]]; then
+          echo "path=$GITHUB_ACTION_PATH/dist/redline.mjs" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        dir="$RUNNER_TEMP/redline-bundle"
+        if [[ "$CACHE_HIT" != "true" || ! -f "$dir/redline.mjs" ]]; then
+          mkdir -p "$dir"
+          base="https://github.com/polimath-labs/redline/releases/download/v$VERSION"
+          curl --fail --location --silent --show-error --retry 3 "$base/redline.mjs" -o "$dir/redline.mjs"
+          curl --fail --location --silent --show-error --retry 3 "$base/checksums.txt" -o "$dir/checksums.txt"
+          (cd "$dir" && sha256sum -c checksums.txt)
+        fi
+        echo "path=$dir/redline.mjs" >> "$GITHUB_OUTPUT"
+
     - name: Resolve
       id: resolve
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         REDLINE_TRIGGER: ${{ runner.temp }}/redline/trigger.json
-      run: node "$GITHUB_ACTION_PATH/dist/resolve.js"
-
-    - name: Check runner
-      if: steps.resolve.outputs.run == 'true'
-      shell: bash
-      run: |
-        if [[ "$RUNNER_OS" != Linux || "$RUNNER_ARCH" != X64 ]]; then
-          echo "::error::Redline runs on Linux x64 runners only, like ubuntu-latest."
-          exit 1
-        fi
+      run: node "${{ steps.bundle.outputs.path }}" resolve
 
     - uses: actions/checkout@v6
       if: steps.resolve.outputs.run == 'true'
@@ -44,41 +78,6 @@ runs:
         ref: ${{ steps.resolve.outputs.head }}
         fetch-depth: 0
         persist-credentials: false
-
-    - uses: oven-sh/setup-bun@v2
-      if: steps.resolve.outputs.run == 'true'
-      with:
-        bun-version-file: ${{ github.action_path }}/package.json
-
-    - name: Resolve versions
-      id: versions
-      if: steps.resolve.outputs.run == 'true'
-      shell: bash
-      run: |
-        echo "opencode=$(jq -r '.devDependencies["@opencode/plugin"]' "$GITHUB_ACTION_PATH/package.json")" >> "$GITHUB_OUTPUT"
-        echo "lock=$(sha256sum "$GITHUB_ACTION_PATH/bun.lock" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-
-    - uses: actions/cache@v4
-      id: cache
-      if: steps.resolve.outputs.run == 'true'
-      with:
-        path: |
-          ${{ github.action_path }}/node_modules
-          ${{ runner.temp }}/redline-cli
-        key: redline-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.lock }}-${{ steps.versions.outputs.opencode }}
-
-    - name: Install
-      if: steps.resolve.outputs.run == 'true' && steps.cache.outputs.cache-hit != 'true'
-      shell: bash
-      env:
-        VERSION: ${{ steps.versions.outputs.opencode }}
-      run: |
-        set -euo pipefail
-        (cd "$GITHUB_ACTION_PATH" && bun install --frozen-lockfile --production --ignore-scripts)
-        mkdir -p "$RUNNER_TEMP/redline-cli"
-        curl --fail --location --silent --show-error --retry 3 \
-          "https://registry.npmjs.org/@opencode/cli-linux-x64-baseline/-/cli-linux-x64-baseline-$VERSION.tgz" \
-          | tar -xz -C "$RUNNER_TEMP/redline-cli" --strip-components=2 package/bin/opencode
 
     - name: Collect
       id: collect
@@ -90,9 +89,8 @@ runs:
         MAX_FINDINGS: ${{ inputs.max_findings || '10' }}
         FAIL_ON: ${{ inputs.fail_on || 'high' }}
       run: |
-        echo "$RUNNER_TEMP/redline-cli" >> "$GITHUB_PATH"
-        node "$GITHUB_ACTION_PATH/dist/collect.js"
-        rm -rf opencode.json opencode.jsonc .opencode
+        set -euo pipefail
+        node "${{ steps.bundle.outputs.path }}" collect
         find . -path ./.git -prune -o \( -name AGENTS.md -o -name CLAUDE.md \) \( -type f -o -type l \) -exec rm -f {} +
 
     - name: Review
@@ -103,24 +101,12 @@ runs:
         PR_NUMBER: ${{ steps.resolve.outputs.pr }}
       run: |
         set -euo pipefail
-        args=(--model "${MODEL:-opencode-go/glm-5.3-flash}" --agent review)
-        for file in project instructions; do
-          if [[ -f ".github/redline/$file.md" ]]; then
-            args+=(--file ".github/redline/$file.md")
-          fi
-        done
-        if [[ -f .github/redline/request.md ]]; then
-          args+=(--file .github/redline/request.md)
-        fi
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
-          OPENCODE_CONFIG="$GITHUB_ACTION_PATH/opencode.json" \
-          timeout --signal=KILL 15m opencode run --standalone "${args[@]}" \
-          "Review PR #$PR_NUMBER. Start with .github/redline/pr.json and .github/redline/diff.patch. Submit the result with submit_review." \
-          < /dev/null
+          node "${{ steps.bundle.outputs.path }}" review
 
     - name: Publish
       if: ${{ !cancelled() && steps.collect.outputs.review == 'true' }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-      run: node "$GITHUB_ACTION_PATH/dist/publish.js"
+      run: node "${{ steps.bundle.outputs.path }}" publish
