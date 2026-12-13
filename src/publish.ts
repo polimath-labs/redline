@@ -70,8 +70,9 @@ main(() => {
     gaps,
     ...extra,
     `<sub>Review of ${scope}[\`${context.head.slice(0, 7)}\`](https://github.com/${context.repository}/commit/${context.head}) via [Redline](${readme})</sub>`,
-    // The next run checks this to catch a pull request moved to another base branch.
+    // The next run checks these to catch a base branch change or skip a no-op rebase.
     `<!-- redline:base ${encodeURIComponent(context.baseRef)} -->`,
+    context.patchId ? `<!-- redline:patch ${context.patchId} -->` : "",
   ].filter(Boolean).join("\n\n");
   const post = (review: { body: string; comments: typeof comments }) =>
     command("gh", ["api", `${endpoint}/reviews`, "--method", "POST", "--input", "-"], JSON.stringify({ commit_id: context.head, event: "COMMENT", ...review }));

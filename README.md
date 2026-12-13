@@ -178,7 +178,7 @@ Commands need the `issue_comment` trigger and the job's `if` from the [setup](#s
 ## When it runs
 
 - The first review covers the whole pull request. After that, each push reviews only the commits since the last posted review. The agent can still read any file it needs.
-- Redline falls back to a full review when the branch was rebased or force-pushed, merged the base branch in, or changed its base branch.
+- Redline falls back to a full review when the branch was rebased or force-pushed, merged the base branch in, or changed its base branch. If a rebase or base merge left the PR's patch unchanged, Redline skips the redundant review automatically.
 - Every push starts a review and cancels the one in progress. Closing the pull request cancels it too. A requested review waits for the running one to finish.
 - A review only counts once it posts. A failed or cancelled run leaves its commits for the next one, and so do commits pushed while a review runs.
 - Once a review posts, reopening the pull request or re-running the job with no new commits doesn't start another one. Use `/redline review` to get one.

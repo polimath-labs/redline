@@ -17,7 +17,8 @@ export const pullSchema = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   state: Schema.String,
   draft: Schema.Boolean,
-  head: Schema.Struct({ sha: Schema.String }),
+  head: Schema.Struct({ sha: Schema.String, ref: Schema.optional(Schema.String) }),
+  base: Schema.optional(Schema.Struct({ ref: Schema.String })),
 });
 
 export const commentSchema = Schema.Struct({
