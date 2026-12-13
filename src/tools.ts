@@ -35,8 +35,16 @@ function resolveFile(root: string, inputPath: string) {
   if (!existsSync(candidate)) throw new Error(`File not found: ${inputPath}`);
   const realRoot = realpathSync(root);
   const realPath = realpathSync(candidate);
-  if (!inside(realRoot, realPath)) throw new Error(`Path is outside the repository: ${inputPath}`);
+  if (!inside(realRoot, realPath)) throw new Error(`Path is outside the allowed directory: ${inputPath}`);
   return realPath;
+}
+
+// Review inputs live outside the repo checkout and are addressed under /review/... (or review/...).
+function resolveReadableFile(repoRoot: string, inputDir: string, inputPath: string) {
+  if (inputPath.startsWith("/review/")) return resolveFile(inputDir, inputPath.slice("/review/".length));
+  if (inputPath.startsWith("review/")) return resolveFile(inputDir, inputPath.slice("review/".length));
+  if (inputPath.startsWith("/repo/")) return resolveFile(repoRoot, inputPath.slice("/repo/".length));
+  return resolveFile(repoRoot, inputPath);
 }
 
 function globToRegExp(pattern: string) {
@@ -94,19 +102,21 @@ const grepInput = Schema.Struct({
 
 export function createTools(options: {
   repoRoot: string;
+  inputDir: string;
   reviewOutputPath: string;
   context: typeof contextSchema.Type;
   onSubmitted: () => void;
 }) {
-  const { repoRoot, reviewOutputPath, context, onSubmitted } = options;
+  const { repoRoot, inputDir, reviewOutputPath, context, onSubmitted } = options;
 
   return {
     read: tool({
-      description: "Read a file in the repository with 1-based line numbers. Use offset and limit for large files.",
+      description:
+        "Read a file from the repository or from /review/ (review inputs like /review/pr.json and /review/diff.patch) with 1-based line numbers. Use offset and limit for large files.",
       inputSchema: effectSchema(readInput),
       execute: async ({ path: inputPath, offset, limit }) => {
         try {
-          const target = resolveFile(repoRoot, inputPath);
+          const target = resolveReadableFile(repoRoot, inputDir, inputPath);
           const stat = statSync(target);
           if (!stat.isFile()) return `Not a file: ${inputPath}`;
           const buf = readFileSync(target);

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { Schema } from "effect";
-import { api, command, commentSchema, directory, log, main, pages, pullSchema, safeText } from "./github";
+import { api, command, commentSchema, log, main, pages, pullSchema, safeText, stateDir } from "./github";
 import { contextSchema, errorMessage, marker, readJson, validateReview } from "./schema";
 import type { reviewSchema } from "./schema";
 
@@ -16,8 +16,8 @@ const cell = (text: string) => safeText(text).replaceAll("|", "\\|");
 const explain = (finding: Finding) => `${safeText(finding.problem)}\n\n**Fix.** ${safeText(finding.fix)}`;
 
 main(() => {
-  const context = readJson(join(directory, "context.json"), contextSchema);
-  const report = validateReview(readJson(join(directory, "review.json"), Schema.Unknown), context);
+  const context = readJson(join(stateDir, "context.json"), contextSchema);
+  const report = validateReview(readJson(join(stateDir, "review.json"), Schema.Unknown), context);
   const endpoint = `repos/${context.repository}/pulls/${context.pr}`;
   const pull = api([endpoint], pullSchema);
   if (pull.state !== "open" || pull.draft || pull.head.sha !== context.head) {
