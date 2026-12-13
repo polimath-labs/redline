@@ -17,6 +17,14 @@ inputs:
     description: Fail the run at this merge risk or above. One of high, medium or never.
     required: false
     default: high
+  setup:
+    description: Optional shell command from the default branch to install repo dependencies before the review.
+    required: false
+    default: ""
+  sandbox_image:
+    description: Docker image for the networkless read-only bash sandbox. Set to "none" to disable bash.
+    required: false
+    default: node:24-bookworm
 
 runs:
   using: composite
@@ -79,6 +87,19 @@ runs:
         fetch-depth: 0
         persist-credentials: false
 
+    - name: Setup
+      if: steps.resolve.outputs.run == 'true' && inputs.setup != ''
+      shell: bash
+      env:
+        REDLINE_SETUP: ${{ inputs.setup }}
+      run: |
+        set -euo pipefail
+        env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+          -u OPENCODE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY \
+          -u GOOGLE_GENERATIVE_AI_API_KEY -u OPENROUTER_API_KEY \
+          -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY \
+          bash -eo pipefail -c "$REDLINE_SETUP"
+
     - name: Collect
       id: collect
       if: steps.resolve.outputs.run == 'true'
@@ -91,7 +112,7 @@ runs:
       run: |
         set -euo pipefail
         node "${{ steps.bundle.outputs.path }}" collect
-        find . -path ./.git -prune -o \( -name AGENTS.md -o -name CLAUDE.md \) \( -type f -o -type l \) -exec rm -f {} +
+        find . \( -path ./.git -o -path ./node_modules \) -prune -o \( -name AGENTS.md -o -name CLAUDE.md \) \( -type f -o -type l \) -exec rm -f {} +
 
     - name: Review
       if: steps.collect.outputs.review == 'true'
@@ -100,6 +121,7 @@ runs:
         MODEL: ${{ inputs.model }}
         PR_NUMBER: ${{ steps.resolve.outputs.pr }}
         REDLINE_DIR: ${{ runner.temp }}/redline
+        SANDBOX_IMAGE: ${{ inputs.sandbox_image }}
       run: |
         set -euo pipefail
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \

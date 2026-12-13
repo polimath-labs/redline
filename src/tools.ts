@@ -5,6 +5,7 @@ import { jsonSchema, tool } from "ai";
 import type { JSONSchema7 } from "ai";
 import { Schema } from "effect";
 import { contextSchema, errorMessage, reviewSchema, validateReview } from "./schema";
+import type { Sandbox } from "./sandbox";
 
 const MAX_READ_BYTES = 32_768;
 const MAX_READ_LINES = 400;
@@ -100,16 +101,22 @@ const grepInput = Schema.Struct({
   ignoreCase: Schema.optional(Schema.Boolean),
 });
 
+const bashInput = Schema.Struct({
+  command: Schema.String.check(Schema.isMinLength(1)),
+  timeoutSeconds: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+});
+
 export function createTools(options: {
   repoRoot: string;
   inputDir: string;
   reviewOutputPath: string;
   context: typeof contextSchema.Type;
+  sandbox?: Sandbox;
   onSubmitted: () => void;
 }) {
-  const { repoRoot, inputDir, reviewOutputPath, context, onSubmitted } = options;
+  const { repoRoot, inputDir, reviewOutputPath, context, sandbox, onSubmitted } = options;
 
-  return {
+  const baseTools = {
     read: tool({
       description:
         "Read a file from the repository or from /review/ (review inputs like /review/pr.json and /review/diff.patch) with 1-based line numbers. Use offset and limit for large files.",
@@ -210,6 +217,18 @@ export function createTools(options: {
           return `Review not submitted: ${errorMessage(error)}`;
         }
       },
+    }),
+  };
+
+  if (!sandbox) return baseTools;
+
+  return {
+    ...baseTools,
+    bash: tool({
+      description:
+        "Run a shell command inside a networkless read-only container. The repository is mounted read-only at /repo (working directory), review inputs at /review, and /tmp is writable scratch space. Use this for git log, git blame, offline typecheck/lint checks, or searching pipelines.",
+      inputSchema: effectSchema(bashInput),
+      execute: async ({ command, timeoutSeconds }) => sandbox.exec(command, timeoutSeconds),
     }),
   };
 }
