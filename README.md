@@ -134,11 +134,27 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 
 ## Inputs
 
-| Input          | Default                     | Description                                                            |
-| -------------- | --------------------------- | ---------------------------------------------------------------------- |
-| `model`        | `opencode-go/glm-5.3-flash` | Model in `provider/model` format.                                      |
-| `max_findings` | `10`                        | The most findings one review can post.                                 |
-| `fail_on`      | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`. |
+| Input           | Default                     | Description                                                                        |
+| --------------- | --------------------------- | ---------------------------------------------------------------------------------- |
+| `model`         | `opencode-go/glm-5.3-flash` | Model in `provider/model` format.                                                  |
+| `max_findings`  | `10`                        | The most findings one review can post.                                             |
+| `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.             |
+| `setup`         | `""`                        | Optional shell command to install repository dependencies before the review runs.  |
+| `sandbox_image` | `node:24-bookworm`          | Docker image for the networkless read-only `bash` sandbox (`none` disables `bash`). |
+
+### Installing repo dependencies
+
+To let the reviewer read installed package types or run offline checks inside the sandbox, pass a `setup` command in your default branch's workflow:
+
+```yaml
+      - uses: polimath-labs/redline@v1
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          setup: npm ci --ignore-scripts
+```
+
+`setup` runs only when a review is needed, after checkout, with `GITHUB_TOKEN` and provider API keys stripped from its environment. Set `sandbox_image` if your offline checks need a different runtime (for example, `oven/bun:1` or `python:3.13-slim`).
 
 ## Request a review
 
@@ -174,7 +190,7 @@ Commands need the `issue_comment` trigger and the job's `if` from the [setup](#s
 
 ## Callouts 
 
-- The agent can read and search files. It can't run commands, edit files or fetch URLs.
+- The agent can read and search files, and run `bash` inside a networkless read-only Docker container when Docker is available. It can't edit the repository, access the network, or touch harness state (`context.json`, `review.json`).
 - Reviews post with the workflow's own `GITHUB_TOKEN`, and the agent never sees it. Nothing calls our servers.
 - Redline checks a commenter's access with the GitHub API before it runs. Their instructions reach the agent as a file and never run as a command.
 - Redline picks up from the commit its last review covered. It only trusts reviews and threads posted by `github-actions[bot]`.
