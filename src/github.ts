@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { errorMessage } from "./schema";
 
-  export const directory = join(process.cwd(), ".github", "redline");
+export const redlineDir = process.env.REDLINE_DIR || join(process.env.RUNNER_TEMP || tmpdir(), "redline");
+export const stateDir = join(redlineDir, "state");
+export const inputDir = join(redlineDir, "input");
 
 const userSchema = Schema.NullOr(Schema.Struct({ login: Schema.String, type: Schema.String }));
 

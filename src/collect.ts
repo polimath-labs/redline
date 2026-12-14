@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { api, command, commentSchema, directory, log, main, output, pages, pullSchema } from "./github";
+import { api, command, commentSchema, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
 import { marker, readJson, runSchema, triggerSchema } from "./schema";
 
 const lockfiles = [":(exclude)bun.lock", ":(exclude)package-lock.json", ":(exclude)yarn.lock", ":(exclude)pnpm-lock.yaml"];
@@ -59,8 +59,8 @@ function isAncestor(ancestor: string, head: string) {
   }
 }
 
-function writeJson(name: string, value: unknown) {
-  writeFileSync(join(directory, name), JSON.stringify(value, null, 2));
+function writeJson(dir: string, name: string, value: unknown) {
+  writeFileSync(join(dir, name), JSON.stringify(value, null, 2));
 }
 
 function addedLines(diff: string) {
@@ -100,7 +100,7 @@ function related(functions: string) {
 }
 
 main(() => {
-  const trigger = readJson(process.env.REDLINE_TRIGGER ?? "", triggerSchema);
+  const trigger = readJson(join(stateDir, "trigger.json"), triggerSchema);
   const run = Schema.decodeUnknownSync(runSchema)({
     repository: process.env.GITHUB_REPOSITORY,
     pr: trigger.pr,
@@ -159,15 +159,16 @@ main(() => {
   const prDiff = from === mergeBase ? diff : diffWith(mergeBase);
   const previous = previousFindings(run.repository, run.pr);
 
-  rmSync(directory, { recursive: true, force: true });
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, "diff.patch"), diff);
-  writeFileSync(join(directory, "functions.patch"), functions);
-  writeFileSync(join(directory, "related.md"), related(functions));
-  if (prDiff !== diff) writeFileSync(join(directory, "pr.patch"), prDiff);
-  if (trigger.instructions) writeFileSync(join(directory, "request.md"), trigger.instructions);
-  writeJson("context.json", { ...run, mode, since: mode === "incremental" ? since : null, baseRef: trigger.baseRef, previous, addedLines: addedLines(prDiff) });
-  writeJson("pr.json", {
+  rmSync(inputDir, { recursive: true, force: true });
+  mkdirSync(inputDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(inputDir, "diff.patch"), diff);
+  writeFileSync(join(inputDir, "functions.patch"), functions);
+  writeFileSync(join(inputDir, "related.md"), related(functions));
+  if (prDiff !== diff) writeFileSync(join(inputDir, "pr.patch"), prDiff);
+  if (trigger.instructions) writeFileSync(join(inputDir, "request.md"), trigger.instructions);
+  writeJson(stateDir, "context.json", { ...run, mode, since: mode === "incremental" ? since : null, baseRef: trigger.baseRef, previous, addedLines: addedLines(prDiff) });
+  writeJson(inputDir, "pr.json", {
     title: pull.title,
     description: pull.body,
     review: { mode, reason, since: mode === "incremental" ? since : null },
@@ -176,13 +177,13 @@ main(() => {
     conversation,
   });
   const instructions = fromBase(run.base, ".github/redline/instructions.md");
-  if (instructions) writeFileSync(join(directory, "instructions.md"), instructions);
+  if (instructions) writeFileSync(join(inputDir, "instructions.md"), instructions);
   else log("No .github/redline/instructions.md on the base branch. Using the default review.");
   // The project's agent guide, so the review knows how the project works. Named project.md because
   // the action deletes every AGENTS.md and CLAUDE.md from the pull request's checkout.
   const guide = ["AGENTS.md", "CLAUDE.md"].map((name) => ({ name, text: fromBase(run.base, name) })).find((file) => file.text);
   if (guide?.text) {
-    writeFileSync(join(directory, "project.md"), guide.text);
+    writeFileSync(join(inputDir, "project.md"), guide.text);
     log(`Using ${guide.name} from the base branch as project context.`);
   }
   output("review", "true");

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateText, stepCountIs } from "ai";
-import { directory, log, main } from "./github";
+import { inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
 import { contextSchema, readJson } from "./schema";
@@ -28,8 +28,8 @@ function readAttachment(dir: string, filename: string, heading: string) {
 export async function review() {
   await main(async () => {
     const repoRoot = process.cwd();
-    const context = readJson(join(directory, "context.json"), contextSchema);
-    const reviewOutputPath = join(directory, "review.json");
+    const context = readJson(join(stateDir, "context.json"), contextSchema);
+    const reviewOutputPath = join(stateDir, "review.json");
     const modelSpec = process.env.MODEL || "opencode-go/glm-5.3-flash";
     const model = resolveModel(modelSpec);
     const start = Date.now();
@@ -38,6 +38,7 @@ export async function review() {
     let submitted = false;
     const tools = createTools({
       repoRoot,
+      inputDir,
       reviewOutputPath,
       context,
       onSubmitted: () => {
@@ -46,13 +47,13 @@ export async function review() {
     });
 
     const attachments = [
-      readAttachment(directory, "project.md", "Project context from base branch"),
-      readAttachment(directory, "instructions.md", "Team review rules from base branch"),
-      readAttachment(directory, "request.md", "Maintainer review request"),
+      readAttachment(inputDir, "project.md", "Project context from base branch"),
+      readAttachment(inputDir, "instructions.md", "Team review rules from base branch"),
+      readAttachment(inputDir, "request.md", "Maintainer review request"),
     ].filter(Boolean);
 
     const userPrompt = [
-      `Review PR #${context.pr}. Start with .github/redline/pr.json and .github/redline/diff.patch. Submit the result with submit_review.`,
+      `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
       ...attachments,
     ].join("\n\n");
 

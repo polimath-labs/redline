@@ -2,7 +2,8 @@
 // It imports nothing heavy so it runs before checkout and installs, and costs nothing when it declines.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 type Pull = { number: number; state: string; draft: boolean; head: { sha: string; repo: { full_name: string } | null }; base: { sha: string; ref: string } };
 type Event = {
@@ -92,8 +93,9 @@ if (problem) {
 if (!/^[a-f0-9]{40}$/.test(pull.head.sha) || !/^[a-f0-9]{40}$/.test(pull.base.sha)) throw new Error("GitHub returned an unexpected pull request.");
 if (commentId) react(commentId, "eyes");
 
-// The request, with any instructions, goes to a file. Only the PR number and head SHA reach step outputs.
-const trigger = process.env.REDLINE_TRIGGER ?? "";
+// The request, with any instructions, goes to a private state file. Only the PR number and head SHA reach step outputs.
+const root = process.env.REDLINE_DIR || join(process.env.RUNNER_TEMP || tmpdir(), "redline");
+const trigger = join(root, "state", "trigger.json");
 mkdirSync(dirname(trigger), { recursive: true });
 writeFileSync(trigger, JSON.stringify({ pr: pull.number, head: pull.head.sha, base: pull.base.sha, baseRef: pull.base.ref, ...request }, null, 2));
 output("run", "true");
