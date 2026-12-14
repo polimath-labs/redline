@@ -55,11 +55,9 @@ main(() => {
   const incomplete = report.status === "incomplete" ? "This review didn't cover every change. The list below says what's left." : "";
   const gaps = report.gaps.length === 0 ? "" :
     `<details${incomplete ? " open" : ""}>\n<summary>Still to check (${report.gaps.length})</summary>\n\n${list(report.gaps)}\n\n</details>`;
-  const mention = report.mergeRisk.level !== "low" && pull.user?.type === "User" ? `@${pull.user.login}` : "";
   const body = (...extra: string[]) => [
     marker,
     `## ${headline[report.mergeRisk.level]}`,
-    mention,
     `**${label[report.mergeRisk.level]} merge risk.** ${safeText(report.mergeRisk.reason)}`,
     table,
     stillOpen,
