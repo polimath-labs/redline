@@ -13,7 +13,7 @@
 
 ---
 
-Redline runs an AI review agent in **your** CI runners to review your pull requests. We don't collect any data, however your code goes to the model provider you pick and nowhere else.
+Redline runs an AI review agent on your CI runners. We collect no data. Your code goes to the model provider you pick and nowhere else.
 
 Each review posts one comment on the pull request with:
 
@@ -23,9 +23,16 @@ Each review posts one comment on the pull request with:
 
 A clean pull request gets "Good to merge" and no findings.
 
+```mermaid
+flowchart LR
+  A["Pull request<br>opened or pushed"] --> B["Redline on<br>your runner"]
+  B <--> M["Your model<br>provider"]
+  B --> C["Review and inline<br>comments on the PR"]
+```
+
 ## Setup
 
-1. Add your provider's key as a repository secret under Settings → Secrets and variables → Actions. The default model, `opencode-go/glm-5.3-flash`, uses `OPENCODE_API_KEY`. Other providers are in [Models and keys](#models-and-keys).
+1. Add your provider's key as a repository secret under Settings > Secrets and variables > Actions. The default model, `opencode-go/glm-5.3-flash`, uses `OPENCODE_API_KEY`. Other providers are in [Models and keys](docs/models.md).
 2. Add the workflow below in `.github/workflows/redline.yml`:
 
 ```yaml
@@ -34,8 +41,6 @@ name: redline
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, closed]
-  issue_comment:
-    types: [created]
 
 permissions:
   contents: read
@@ -43,30 +48,24 @@ permissions:
 
 jobs:
   review:
-    # Unrelated comments skip the job, so they never start a runner or join the concurrency group.
-    if: >-
-      github.event_name == 'pull_request_target' ||
-      (github.event.issue.pull_request &&
-       startsWith(github.event.comment.body, '/redline review') &&
-       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
-    # Automatic and requested reviews share one group per PR. A push cancels a running review; a request waits its turn.
+    # A push cancels the running review of the same pull request.
     concurrency:
-      group: redline-${{ github.event.pull_request.number || github.event.issue.number }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+      group: redline-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
-      - uses: polimath-labs/redline@v1
+      - uses: polimath-labs/redline@v0
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 ```
 
-3. Merge it into your default branch. `pull_request_target` and `issue_comment` only run workflows from there.
+3. Merge it into your default branch. `pull_request_target` only runs workflows from there.
 
-> We use `pull_request_target` and `issue_comment` so the workflow always comes from your default branch. A pull request or a comment shouldn't change how it gets reviewed.
+> We use `pull_request_target` so the workflow always comes from your default branch. A pull request shouldn't change how it gets reviewed.
 
-You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews and react to commands, and `contents: read` to check out the code.
+You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: read` to check out the code.
 
-Redline runs on any Linux or macOS runner with Node.js, including GitHub-hosted (`ubuntu-latest`, `ubuntu-24.04-arm`), Blacksmith, Depot, and self-hosted runners.
+Redline runs on any Linux or macOS runner with Node.js, including GitHub-hosted `ubuntu-latest` and `ubuntu-24.04-arm`, Blacksmith, Depot, and self-hosted runners.
 
 ### Team rules
 
@@ -78,7 +77,7 @@ Put the rules you want enforced in `.github/redline/instructions.md`:
 - We don't log request bodies.
 ```
 
-Redline reads this file from the base branch, so a pull request can't rewrite the rules it's reviewed against.
+Redline reads this file from the base branch, so a pull request can't rewrite the rules it's reviewed against. Redline ignores symlinks.
 
 If your repository has an `AGENTS.md` at its root, or a `CLAUDE.md` if there's no `AGENTS.md`, Redline also reads it from the base branch. The agent uses it to learn how your project works. If a pull request changes it, the reviewer reads that change as code under review, never as instructions.
 
@@ -87,7 +86,7 @@ If your repository has an `AGENTS.md` at its root, or a `CLAUDE.md` if there's n
 The default model is `opencode-go/glm-5.3-flash`. To use another, set `model` and pass that provider's key:
 
 ```yaml
-      - uses: polimath-labs/redline@v1
+      - uses: polimath-labs/redline@latest
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
@@ -96,18 +95,7 @@ The default model is `opencode-go/glm-5.3-flash`. To use another, set `model` an
 
 Each provider reads its usual environment variable. Pick a model that supports tool calls, since the agent reads files and submits its review through tools.
 
-| Provider   | `model` prefix              | Environment variable           |
-| ---------- | --------------------------- | ------------------------------ |
-| OpenCode   | `opencode/`, `opencode-go/` | `OPENCODE_API_KEY`             |
-| Anthropic  | `anthropic/`                | `ANTHROPIC_API_KEY`            |
-| OpenAI     | `openai/`                   | `OPENAI_API_KEY`               |
-| Google     | `google/`                   | `GOOGLE_GENERATIVE_AI_API_KEY` |
-| OpenRouter | `openrouter/`               | `OPENROUTER_API_KEY`           |
-| xAI        | `xai/`                      | `XAI_API_KEY`                  |
-| Groq       | `groq/`                     | `GROQ_API_KEY`                 |
-| DeepSeek   | `deepseek/`                 | `DEEPSEEK_API_KEY`             |
-
-For custom OpenAI-compatible endpoints or changing models with a repository variable, see [docs/architecture.md](docs/architecture.md#providers-and-models).
+See [Models and keys](docs/models.md) for every provider, custom OpenAI-compatible endpoints, and switching models with a repository variable.
 
 We recommend using Redline with its own key and with a spending limit. Each review is one agent session, capped at 15 minutes.
 
@@ -137,14 +125,17 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 | `model`         | `opencode-go/glm-5.3-flash` | Model in `provider/model` format.                                                                  |
 | `max_findings`  | `10`                        | The most findings one review can post.                                                             |
 | `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.                             |
-| `setup`         | none                        | Shell command that installs dependencies before the review, such as `bun install`.                 |
-| `sandbox_image` | none                        | Docker image that turns on the `bash` tool in a networkless container, such as `node:24-bookworm`. |
+| `setup`         | empty                       | Shell command that installs dependencies before the review, such as `bun install`.                 |
+| `sandbox_image` | empty                       | Docker image that turns on the `bash` tool in a networkless container, such as `node:24-bookworm`. |
 
 `setup` and `sandbox_image` are off by default. Learn more:
 
-- [Setup scripts and sandboxed bash](docs/setup-and-sandbox.md)
-- [CLI and review commands](docs/cli.md)
-- [Architecture, providers, and security](docs/architecture.md)
+- [Models and keys](docs/models.md)
+- [Reviews](docs/reviews.md)
+- [Comment commands](docs/comment-commands.md)
+- [Tools and sandboxing](docs/tools-and-sandboxing.md)
+- [CLI](docs/cli.md)
+- [Architecture and security](docs/architecture.md)
 
 ## Request a review
 
@@ -163,7 +154,7 @@ The command must start the comment. Text after it adds focus to the review on to
 - With no new commits, it looks at the pull request again with your instructions and its earlier findings.
 - `--full` reviews the whole pull request, ignoring the last review.
 
-Commands need the `issue_comment` trigger and the job's `if` from the [setup](#setup) workflow. Edited comments don't count. Run the workflow from your default branch. Fork, draft and closed pull requests are skipped, the same as for automatic reviews.
+Commands need the `issue_comment` trigger. [Comment commands](docs/comment-commands.md) shows the workflow. Edited comments don't count. Run the workflow from your default branch. Fork, draft, and closed pull requests are skipped, the same as for automatic reviews.
 
 ## When it runs
 
@@ -180,7 +171,7 @@ Commands need the `issue_comment` trigger and the job's `if` from the [setup](#s
 
 ## Callouts 
 
-- By default, the agent can only read and search files. If you opt into `sandbox_image`, it can also run `bash` inside a networkless, read-only Docker container. It can't edit the repository, access the network, or touch harness state (`context.json`, `review.json`).
+- By default, the agent can only read and search files. If you set `sandbox_image`, it can also run `bash` inside a networkless, read-only Docker container. It cannot edit the repository, access the network, or touch internal state files such as `context.json` and `review.json`.
 - Reviews post with the workflow's own `GITHUB_TOKEN`, and the agent never sees it. Nothing calls our servers.
 - Redline checks a commenter's access with the GitHub API before it runs. Their instructions reach the agent as a file and never run as a command.
 - Redline picks up from the commit its last review covered. It only trusts reviews and threads posted by `github-actions[bot]`.

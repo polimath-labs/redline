@@ -14,7 +14,7 @@ function truncate(text: string): string {
 // Starts one networkless, read-only container per review and returns its id.
 // Harness state ($REDLINE_DIR/state) is never mounted.
 export function startSandbox(image: string, repoRoot: string, inputDir: string): string | undefined {
-  if (!image || image.toLowerCase() === "none") return undefined;
+  if (!image) return undefined;
 
   if (spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 }).status !== 0) {
     log("Docker is unavailable on this runner. Continuing with read, glob, and grep tools only.");

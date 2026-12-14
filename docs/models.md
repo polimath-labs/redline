@@ -1,0 +1,53 @@
+# Models and keys
+
+Pick the model Redline reviews with, and pass that provider's API key.
+
+## Choose a model
+
+Redline defaults to `opencode-go/glm-5.3-flash`. To pick another model, set `model` in `provider/model` format and pass that provider's API key in `env`:
+
+```yaml
+      - uses: polimath-labs/redline@v0
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          model: anthropic/claude-opus-5-5
+```
+
+Pick a model that supports tool calls. The reviewer reads repository files and submits its report through tools.
+
+Redline calls your model provider directly from your CI runner with your API key. It never routes code through Redline servers.
+
+Redline does not guess the provider from the API key format. The `provider/` prefix in `model` picks the SDK, and each SDK reads its own environment variable:
+
+| Provider          | `model` prefix       | Environment variable                         | Notes |
+| ----------------- | -------------------- | -------------------------------------------- | ----- |
+| OpenCode Go       | `opencode-go/`       | `OPENCODE_API_KEY`                           | Calls `opencode.ai/inference/go` via `@opencode/ai-sdk-provider` with `x-opencode-session`. Bills your Go subscription. |
+| OpenCode Console  | `opencode/`          | `OPENCODE_API_KEY`                           | Calls `opencode.ai/inference` via `@opencode/ai-sdk-provider` on each model's native API. Bills your workspace balance. |
+| Anthropic         | `anthropic/`         | `ANTHROPIC_API_KEY`                          | Direct Anthropic Messages API. |
+| OpenAI            | `openai/`            | `OPENAI_API_KEY`                             | Direct OpenAI API. |
+| Google            | `google/`            | `GOOGLE_GENERATIVE_AI_API_KEY`               | Direct Gemini API. |
+| OpenRouter        | `openrouter/`        | `OPENROUTER_API_KEY`                         | OpenAI-compatible endpoint at `openrouter.ai/api/v1`. |
+| xAI               | `xai/`               | `XAI_API_KEY`                                | Direct xAI API. |
+| Groq              | `groq/`              | `GROQ_API_KEY`                               | Direct Groq API. |
+| DeepSeek          | `deepseek/`          | `DEEPSEEK_API_KEY`                           | Direct DeepSeek API. |
+| OpenAI-compatible | `openai-compatible/` | `OPENAI_BASE_URL`, optional `OPENAI_API_KEY` | Self-hosted servers or internal proxies. |
+
+### Use a custom OpenAI-compatible endpoint
+
+To point Redline at vLLM, Ollama, LiteLLM, or an internal proxy, set `model` to `openai-compatible/<model>` and pass `OPENAI_BASE_URL`:
+
+```yaml
+      - uses: polimath-labs/redline@v0
+        env:
+          OPENAI_BASE_URL: https://llm.internal.example/v1
+          OPENAI_API_KEY: ${{ secrets.INTERNAL_LLM_KEY }}
+        with:
+          model: openai-compatible/qwen3-coder
+```
+
+`OPENAI_API_KEY` is optional for `openai-compatible/` endpoints that do not require auth.
+
+### Switch models with a repository variable
+
+You can change models without editing the workflow file. Copy [`templates/redline.yml`](../templates/redline.yml), which reads `model` from `${{ vars.REDLINE_MODEL }}`. Set `REDLINE_MODEL` under Settings > Secrets and variables > Actions > Variables. When `REDLINE_MODEL` is empty, Redline falls back to `opencode-go/glm-5.3-flash`.

@@ -24,7 +24,7 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: polimath-labs/redline@v1
+      - uses: polimath-labs/redline@v0
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
