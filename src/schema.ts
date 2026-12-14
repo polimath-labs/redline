@@ -64,6 +64,7 @@ export const contextSchema = Schema.Struct({
   mode: Schema.Literals(["full", "incremental", "revisit"]),
   since: Schema.NullOr(sha),
   baseRef: Schema.String,
+  patchId: Schema.optional(Schema.String),
   previous: Schema.Array(previousSchema),
   addedLines: Schema.Record(Schema.String, Schema.Array(positiveInt)),
 });

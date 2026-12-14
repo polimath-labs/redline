@@ -28,6 +28,71 @@ const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCurs
 }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
 
+const openPullSchema = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  head: Schema.Struct({ ref: Schema.String }),
+  base: Schema.Struct({ ref: Schema.String }),
+});
+
+function stackContext(repository: string, currentPr: number, headRef: string | undefined, baseRef: string) {
+  if (!headRef) return undefined;
+  let open: ReadonlyArray<typeof openPullSchema.Type> = [];
+  try {
+    open = pages(`repos/${repository}/pulls?state=open&per_page=100`, openPullSchema);
+  } catch {
+    return undefined;
+  }
+  const byHead = new Map(open.map((item) => [item.head.ref, item]));
+  const byBase = new Map<string, (typeof openPullSchema.Type)[]>();
+  for (const item of open) {
+    const list = byBase.get(item.base.ref) ?? [];
+    list.push(item);
+    byBase.set(item.base.ref, list);
+  }
+
+  const down: (typeof openPullSchema.Type)[] = [];
+  const seen = new Set<number>([currentPr]);
+  let cursor = baseRef;
+  while (true) {
+    const parent = byHead.get(cursor);
+    if (!parent || seen.has(parent.number)) break;
+    seen.add(parent.number);
+    down.unshift(parent);
+    cursor = parent.base.ref;
+  }
+
+  const up: (typeof openPullSchema.Type)[] = [];
+  const queue = [...(byBase.get(headRef) ?? [])];
+  while (queue.length > 0) {
+    const child = queue.shift();
+    if (!child || seen.has(child.number)) continue;
+    seen.add(child.number);
+    up.push(child);
+    queue.push(...(byBase.get(child.head.ref) ?? []));
+  }
+
+  if (down.length === 0 && up.length === 0) return undefined;
+  const self = open.find((item) => item.number === currentPr);
+  const entry = (item: typeof openPullSchema.Type) => ({
+    number: item.number,
+    title: item.title,
+    headRef: item.head.ref,
+    baseRef: item.base.ref,
+    current: item.number === currentPr,
+  });
+  return [
+    ...down.map(entry),
+    ...(self ? [entry(self)] : [{ number: currentPr, title: "", headRef, baseRef, current: true }]),
+    ...up.map(entry),
+  ];
+}
+
+function patchId(diff: string) {
+  if (!diff.trim()) return "";
+  return command("git", ["patch-id", "--stable"], diff).trim().split(/\s+/)[0] ?? "";
+}
+
 function previousFindings(repository: string, pr: number) {
   const [owner, repo] = repository.split("/");
   const lines = command("gh", ["api", "graphql", "--paginate", "--jq", ".data.repository.pullRequest.reviewThreads.nodes[]",
@@ -125,7 +190,12 @@ main(() => {
   const last = reviews.findLast((review) => review.user?.login === "github-actions[bot]" && review.body?.startsWith(marker) && review.commit_id);
   const since = last?.commit_id ?? undefined;
   const lastBase = /<!-- redline:base (\S+) -->/.exec(last?.body ?? "")?.[1];
+  const lastPatch = /<!-- redline:patch ([a-f0-9]{40}) -->/.exec(last?.body ?? "")?.[1];
   const mergeBase = git(["merge-base", run.base, run.head]).trim();
+  const diffWith = (start: string, ...flags: string[]) =>
+    git(["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...flags, start, run.head, "--", ".", ...lockfiles]);
+  const prDiff = diffWith(mergeBase);
+  const currentPatch = patchId(prDiff);
   const plan = (): { mode: "full" | "incremental" | "revisit" | "skip"; reason: string } => {
     if (trigger.full) return { mode: "full", reason: "Full review requested." };
     if (!since) return { mode: "full", reason: "First review of this pull request." };
@@ -135,8 +205,19 @@ main(() => {
         ? { mode: "revisit", reason: "Requested again with no new commits." }
         : { mode: "skip", reason: `No new commits since the review of ${since.slice(0, 7)}.` };
     }
-    if (!isAncestor(since, run.head)) return { mode: "full", reason: `The last reviewed commit ${since.slice(0, 7)} is no longer in this branch.` };
-    if (git(["merge-base", run.base, since]).trim() !== mergeBase) return { mode: "full", reason: "The branch merged in new commits from the base branch." };
+    const patchUnchanged = Boolean(lastPatch && currentPatch && lastPatch === currentPatch);
+    if (!isAncestor(since, run.head)) {
+      if (!trigger.manual && patchUnchanged) {
+        return { mode: "skip", reason: `Rebased since ${since.slice(0, 7)} with no patch changes.` };
+      }
+      return { mode: "full", reason: `The last reviewed commit ${since.slice(0, 7)} is no longer in this branch.` };
+    }
+    if (git(["merge-base", run.base, since]).trim() !== mergeBase) {
+      if (!trigger.manual && patchUnchanged) {
+        return { mode: "skip", reason: "Merged the base branch with no patch changes." };
+      }
+      return { mode: "full", reason: "The branch merged in new commits from the base branch." };
+    }
     return { mode: "incremental", reason: `Changes since ${since.slice(0, 7)}.` };
   };
   const { mode, reason } = plan();
@@ -148,16 +229,13 @@ main(() => {
 
   const from = mode === "incremental" && since ? since : mergeBase;
   const files = git(["diff", "--name-only", "-z", "--find-renames", from, run.head]).split("\0").filter(Boolean);
-  const diffWith = (start: string, ...flags: string[]) =>
-    git(["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...flags, start, run.head, "--", ".", ...lockfiles]);
-  const diff = diffWith(from);
+  const diff = from === mergeBase ? prDiff : diffWith(from);
   if (files.length > 200 || diff.length > 300_000) {
     throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
   }
   const functions = diffWith(from, "--function-context");
-  // New findings can anchor anywhere the PR adds lines, not only in the new commits.
-  const prDiff = from === mergeBase ? diff : diffWith(mergeBase);
   const previous = previousFindings(run.repository, run.pr);
+  const stack = stackContext(run.repository, run.pr, pull.head.ref, trigger.baseRef);
 
   rmSync(inputDir, { recursive: true, force: true });
   mkdirSync(inputDir, { recursive: true });
@@ -167,11 +245,20 @@ main(() => {
   writeFileSync(join(inputDir, "related.md"), related(functions));
   if (prDiff !== diff) writeFileSync(join(inputDir, "pr.patch"), prDiff);
   if (trigger.instructions) writeFileSync(join(inputDir, "request.md"), trigger.instructions);
-  writeJson(stateDir, "context.json", { ...run, mode, since: mode === "incremental" ? since : null, baseRef: trigger.baseRef, previous, addedLines: addedLines(prDiff) });
+  writeJson(stateDir, "context.json", {
+    ...run,
+    mode,
+    since: mode === "incremental" ? since : null,
+    baseRef: trigger.baseRef,
+    patchId: currentPatch || undefined,
+    previous,
+    addedLines: addedLines(prDiff),
+  });
   writeJson(inputDir, "pr.json", {
     title: pull.title,
     description: pull.body,
     review: { mode, reason, since: mode === "incremental" ? since : null },
+    ...(stack ? { stack } : {}),
     files,
     previousFindings: previous.map(({ thread, url, ...finding }) => finding),
     conversation,

@@ -5,16 +5,16 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-type Pull = { number: number; state: string; draft: boolean; head: { sha: string; repo: { full_name: string } | null }; base: { sha: string; ref: string } };
-type Event = {
-  action?: string;
-  pull_request?: { number?: number };
-  issue?: { number?: number; pull_request?: unknown };
-  comment?: { id?: number; body?: string | null; user?: { login?: string; type?: string } | null };
-};
+type Pull = { number: number; state: string; draft: boolean; headSha: string; headRepo: string; baseSha: string; baseRef: string };
 
 const repository = process.env.GITHUB_REPOSITORY ?? "";
 const gh = (...args: string[]): unknown => JSON.parse(execFileSync("gh", ["api", ...args], { encoding: "utf8", stdio: "pipe", timeout: 60_000 }));
+// Reads a nested field from parsed JSON without trusting its shape.
+function get(value: unknown, ...keys: string[]): unknown {
+  return keys.reduce<unknown>((current, key) => (typeof current === "object" && current !== null ? Reflect.get(current, key) : undefined), value);
+}
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+const count = (value: unknown): number => (typeof value === "number" ? value : 0);
 const output = (name: string, value: string) => appendFileSync(process.env.GITHUB_OUTPUT ?? "/dev/null", `${name}=${value}\n`);
 
 function stop(reason: string): never {
@@ -45,60 +45,71 @@ function check(pull: Pull) {
   if (pull.state !== "open") return "Redline skips closed pull requests.";
   if (pull.draft) return "Redline skips draft pull requests.";
   // Fork PRs are skipped: their files could prompt-inject the model into leaking the user's API key.
-  if (pull.head.repo?.full_name !== repository) return "Redline skips pull requests from forks.";
+  if (pull.headRepo !== repository) return "Redline skips pull requests from forks.";
   return undefined;
 }
 
 const name = process.env.GITHUB_EVENT_NAME;
-const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8")) as Event;
-let number: number | undefined;
+const event: unknown = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
+const action = text(get(event, "action"));
+let number = 0;
 let request = { manual: false, full: false, instructions: "" };
-let commentId: number | undefined;
+let commentId = 0;
 
 if (name === "pull_request_target" || name === "pull_request") {
-  if (event.action === "closed") stop("Redline skips closed pull requests.");
-  number = event.pull_request?.number;
+  if (action === "closed") stop("Redline skips closed pull requests.");
+  number = count(get(event, "pull_request", "number"));
 } else if (name === "issue_comment") {
-  const comment = event.comment;
-  if (event.action !== "created" || !event.issue?.pull_request || !comment?.id || !comment.user?.login) stop("Not a new comment on a pull request.");
-  const command = parse(comment.body ?? "");
+  const id = count(get(event, "comment", "id"));
+  const login = text(get(event, "comment", "user", "login"));
+  if (action !== "created" || !get(event, "issue", "pull_request") || !id || !login) stop("Not a new comment on a pull request.");
+  const command = parse(text(get(event, "comment", "body")));
   if (!command) stop("The comment isn't a Redline command.");
-  if (comment.user.type !== "User") stop("Only people can request a review.");
+  if (get(event, "comment", "user", "type") !== "User") stop("Only people can request a review.");
   // Ask GitHub for the commenter's access. Write, maintain and admin all report write or admin here.
   let permission = "none";
   try {
-    permission = (gh(`repos/${repository}/collaborators/${encodeURIComponent(comment.user.login)}/permission`) as { permission: string }).permission;
+    permission = text(get(gh(`repos/${repository}/collaborators/${encodeURIComponent(login)}/permission`), "permission"));
   } catch {
     permission = "none";
   }
   if (permission !== "write" && permission !== "admin") stop("Only people with write access can request a review.");
-  commentId = comment.id;
+  commentId = id;
   if (!command.valid) {
     react(commentId, "confused");
     stop("Unsupported command. Use /redline review, optionally --full, then instructions under 4,000 characters.");
   }
-  number = event.issue.number;
+  number = count(get(event, "issue", "number"));
   request = { manual: true, full: command.full, instructions: command.instructions };
 } else {
   stop(`Redline doesn't handle ${name} events.`);
 }
 
 if (!number) stop("The event has no pull request.");
-const pull = gh(`repos/${repository}/pulls/${number}`) as Pull;
+const data = gh(`repos/${repository}/pulls/${number}`);
+const pull: Pull = {
+  number: count(get(data, "number")),
+  state: text(get(data, "state")),
+  draft: get(data, "draft") === true,
+  headSha: text(get(data, "head", "sha")),
+  headRepo: text(get(data, "head", "repo", "full_name")),
+  baseSha: text(get(data, "base", "sha")),
+  baseRef: text(get(data, "base", "ref")),
+};
 const problem = check(pull);
 if (problem) {
   if (commentId) react(commentId, "confused");
   stop(problem);
 }
-if (!/^[a-f0-9]{40}$/.test(pull.head.sha) || !/^[a-f0-9]{40}$/.test(pull.base.sha)) throw new Error("GitHub returned an unexpected pull request.");
+if (!pull.number || !pull.baseRef || !/^[a-f0-9]{40}$/.test(pull.headSha) || !/^[a-f0-9]{40}$/.test(pull.baseSha)) throw new Error("GitHub returned an unexpected pull request.");
 if (commentId) react(commentId, "eyes");
 
 // The request, with any instructions, goes to a private state file. Only the PR number and head SHA reach step outputs.
 const root = process.env.REDLINE_DIR || join(process.env.RUNNER_TEMP || tmpdir(), "redline");
 const trigger = join(root, "state", "trigger.json");
 mkdirSync(dirname(trigger), { recursive: true });
-writeFileSync(trigger, JSON.stringify({ pr: pull.number, head: pull.head.sha, base: pull.base.sha, baseRef: pull.base.ref, ...request }, null, 2));
+writeFileSync(trigger, JSON.stringify({ pr: pull.number, head: pull.headSha, base: pull.baseSha, baseRef: pull.baseRef, ...request }, null, 2));
 output("run", "true");
 output("pr", String(pull.number));
-output("head", pull.head.sha);
-console.log(`Reviewing PR #${pull.number} at ${pull.head.sha}${request.manual ? " on request" : ""}.`);
+output("head", pull.headSha);
+console.log(`Reviewing PR #${pull.number} at ${pull.headSha}${request.manual ? " on request" : ""}.`);

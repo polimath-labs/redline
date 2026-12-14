@@ -3,39 +3,29 @@ import { log } from "./github";
 import { errorMessage } from "./schema";
 
 const MAX_OUTPUT_BYTES = 32_768;
-const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_TIMEOUT_MS = 60_000;
+const MAX_TIMEOUT_SECONDS = 60;
 
-export type Sandbox = {
-  exec: (command: string, timeoutSeconds?: number) => string;
-  close: () => void;
-};
-
-function truncate(text: string) {
+function truncate(text: string): string {
   const buf = Buffer.from(text, "utf8");
   if (buf.byteLength <= MAX_OUTPUT_BYTES) return text;
   return `${buf.subarray(0, MAX_OUTPUT_BYTES).toString("utf8")}\n(output truncated at ${MAX_OUTPUT_BYTES} bytes)`;
 }
 
-export function startSandbox(options: { image: string; repoRoot: string; inputDir: string }): Sandbox | undefined {
-  const image = options.image.trim();
+// Starts one networkless, read-only container per review and returns its id.
+// Harness state ($REDLINE_DIR/state) is never mounted.
+export function startSandbox(image: string, repoRoot: string, inputDir: string): string | undefined {
   if (!image || image.toLowerCase() === "none") return undefined;
 
-  const probe = spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 });
-  if (probe.status !== 0) {
+  if (spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 }).status !== 0) {
     log("Docker is unavailable on this runner. Continuing with read, glob, and grep tools only.");
     return undefined;
   }
 
-  const userArgs: string[] = [];
-  if (typeof process.getuid === "function" && typeof process.getgid === "function") {
-    userArgs.push("--user", `${process.getuid()}:${process.getgid()}`);
-  }
+  const user: string[] =
+    typeof process.getuid === "function" && typeof process.getgid === "function" ? ["--user", `${process.getuid()}:${process.getgid()}`] : [];
 
-  let containerId = "";
   try {
-    // One networkless, read-only container per review. Harness state ($REDLINE_DIR/state) is never mounted.
-    containerId = execFileSync(
+    const container = execFileSync(
       "docker",
       [
         "run",
@@ -48,7 +38,7 @@ export function startSandbox(options: { image: string; repoRoot: string; inputDi
         "--pids-limit=128",
         "--memory=1g",
         "--cpus=2",
-        ...userArgs,
+        ...user,
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,size=256m",
         "-e",
@@ -64,9 +54,9 @@ export function startSandbox(options: { image: string; repoRoot: string; inputDi
         "-e",
         "GIT_CONFIG_VALUE_0=/repo",
         "-v",
-        `${options.repoRoot}:/repo:ro`,
+        `${repoRoot}:/repo:ro`,
         "-v",
-        `${options.inputDir}:/review:ro`,
+        `${inputDir}:/review:ro`,
         "-w",
         "/repo",
         image,
@@ -75,32 +65,26 @@ export function startSandbox(options: { image: string; repoRoot: string; inputDi
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 },
     ).trim();
+    log(`Started networkless read-only Docker sandbox (${image}).`);
+    return container;
   } catch (error) {
     log(`Couldn't start Docker sandbox (${image}): ${errorMessage(error)}. Continuing with read, glob, and grep tools only.`);
     return undefined;
   }
+}
 
-  log(`Started networkless read-only Docker sandbox (${image}).`);
+export function runInSandbox(container: string, command: string, timeoutSeconds: number = 30): string {
+  const result = spawnSync("docker", ["exec", container, "sh", "-c", command], {
+    encoding: "utf8",
+    timeout: Math.min(Math.max(timeoutSeconds, 1), MAX_TIMEOUT_SECONDS) * 1000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+  if (result.error) return truncate(`Command failed (${result.error.message}).\n${output}`.trim());
+  if (result.status !== 0) return truncate(`Exit code ${result.status}.\n${output}`.trim());
+  return truncate(output || "(no output)");
+}
 
-  return {
-    exec(command: string, timeoutSeconds?: number) {
-      const timeoutMs = Math.min(Math.max((timeoutSeconds ?? 30) * 1000, 1000), MAX_TIMEOUT_MS);
-      const result = spawnSync("docker", ["exec", containerId, "sh", "-c", command], {
-        encoding: "utf8",
-        timeout: timeoutMs || DEFAULT_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      const combined = [result.stdout ?? "", result.stderr ?? ""].filter(Boolean).join("\n").trim();
-      if (result.error) {
-        return truncate(`Command failed (${result.error.message}).${combined ? `\n${combined}` : ""}`);
-      }
-      if (result.status !== 0) {
-        return truncate(`Exit code ${result.status}.${combined ? `\n${combined}` : ""}`);
-      }
-      return truncate(combined || "(no output)");
-    },
-    close() {
-      spawnSync("docker", ["rm", "-f", containerId], { stdio: "ignore", timeout: 15_000 });
-    },
-  };
+export function stopSandbox(container: string): void {
+  spawnSync("docker", ["rm", "-f", container], { stdio: "ignore", timeout: 15_000 });
 }

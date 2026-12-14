@@ -80,3 +80,5 @@ jobs:
             --title "v$VERSION" --generate-notes
           git tag -fa "v$MAJOR" -m "Release v$MAJOR" "v$VERSION"
           git push --force origin "refs/tags/v$MAJOR"
+          git tag -fa "latest" -m "Latest release (v$VERSION)" "v$VERSION"
+          git push --force origin "refs/tags/latest"

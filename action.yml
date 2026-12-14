@@ -22,9 +22,9 @@ inputs:
     required: false
     default: ""
   sandbox_image:
-    description: Docker image for the networkless read-only bash sandbox. Set to "none" to disable bash.
+    description: Optional Docker image to enable the networkless read-only bash tool (for example, node:24-bookworm).
     required: false
-    default: node:24-bookworm
+    default: ""
 
 runs:
   using: composite
@@ -87,8 +87,19 @@ runs:
         fetch-depth: 0
         persist-credentials: false
 
+    - name: Collect
+      id: collect
+      if: steps.resolve.outputs.run == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REDLINE_DIR: ${{ runner.temp }}/redline
+        MAX_FINDINGS: ${{ inputs.max_findings || '10' }}
+        FAIL_ON: ${{ inputs.fail_on || 'high' }}
+      run: node "${{ steps.bundle.outputs.path }}" collect
+
     - name: Setup
-      if: steps.resolve.outputs.run == 'true' && inputs.setup != ''
+      if: steps.collect.outputs.review == 'true' && inputs.setup != ''
       shell: bash
       env:
         REDLINE_SETUP: ${{ inputs.setup }}
@@ -99,20 +110,6 @@ runs:
           -u GOOGLE_GENERATIVE_AI_API_KEY -u OPENROUTER_API_KEY \
           -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY \
           bash -eo pipefail -c "$REDLINE_SETUP"
-
-    - name: Collect
-      id: collect
-      if: steps.resolve.outputs.run == 'true'
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        REDLINE_DIR: ${{ runner.temp }}/redline
-        MAX_FINDINGS: ${{ inputs.max_findings || '10' }}
-        FAIL_ON: ${{ inputs.fail_on || 'high' }}
-      run: |
-        set -euo pipefail
-        node "${{ steps.bundle.outputs.path }}" collect
-        find . \( -path ./.git -o -path ./node_modules \) -prune -o \( -name AGENTS.md -o -name CLAUDE.md \) \( -type f -o -type l \) -exec rm -f {} +
 
     - name: Review
       if: steps.collect.outputs.review == 'true'

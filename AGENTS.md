@@ -2,7 +2,7 @@
 
 Redline is a GitHub Action that reviews pull requests with an AI agent built on the Vercel AI SDK. It runs in the user's own CI, with their model and their key. This file sets the direction for anyone changing Redline, people and coding agents alike.
 
-Redline ignores this file when it reviews a pull request. It guides work on Redline, not Redline's reviews.
+When Redline reviews its own pull requests, it reads this file from the base branch as project context. It skips the directions meant for coding agents.
 
 ## Principles
 

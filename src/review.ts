@@ -1,12 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateText, stepCountIs } from "ai";
 import { inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
-import { startSandbox } from "./sandbox";
+import { startSandbox, stopSandbox } from "./sandbox";
 import { contextSchema, readJson } from "./schema";
-import { createTools } from "./tools";
+import { bash, glob, grep, read, submitReview } from "./tools";
 
 const messages = {
   wrapUp:
@@ -20,72 +20,44 @@ const submitMinutes = 13;
 const hardLimitMinutes = 15;
 const maxSteps = 120;
 
-function readAttachment(dir: string, filename: string, heading: string) {
-  const path = join(dir, filename);
+function readAttachment(filename: string, heading: string): string {
+  const path = join(inputDir, filename);
   if (!existsSync(path)) return "";
   return `## ${heading} (${filename})\n\n${readFileSync(path, "utf8").trim()}`;
 }
 
-export async function review() {
+export async function review(): Promise<void> {
   await main(async () => {
-    const repoRoot = process.cwd();
     const context = readJson(join(stateDir, "context.json"), contextSchema);
-    const reviewOutputPath = join(stateDir, "review.json");
+    const reviewPath = join(stateDir, "review.json");
+    rmSync(reviewPath, { force: true });
     const modelSpec = process.env.MODEL || "opencode-go/glm-5.3-flash";
-    const model = resolveModel(modelSpec);
+    const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
     const start = Date.now();
-    const reached = (minutes: number) => Date.now() - start >= minutes * 60_000;
+    const container = startSandbox(process.env.SANDBOX_IMAGE?.trim() ?? "", process.cwd(), inputDir);
 
-    const sandbox = startSandbox({
-      image: process.env.SANDBOX_IMAGE ?? "node:24-bookworm",
-      repoRoot,
-      inputDir,
-    });
+    const userPrompt = [
+      `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
+      readAttachment("project.md", "Project context from base branch"),
+      readAttachment("instructions.md", "Team review rules from base branch"),
+      readAttachment("request.md", "Maintainer review request"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     try {
-      let submitted = false;
-      const tools = createTools({
-        repoRoot,
-        inputDir,
-        reviewOutputPath,
-        context,
-        sandbox,
-        onSubmitted: () => {
-          submitted = true;
-        },
-      });
-
-      const attachments = [
-        readAttachment(inputDir, "project.md", "Project context from base branch"),
-        readAttachment(inputDir, "instructions.md", "Team review rules from base branch"),
-        readAttachment(inputDir, "request.md", "Maintainer review request"),
-      ].filter(Boolean);
-
-      const userPrompt = [
-        `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
-        ...attachments,
-      ].join("\n\n");
-
       const result = await generateText({
         model,
         instructions: prompt,
         prompt: userPrompt,
-        tools,
-        stopWhen: [() => submitted, stepCountIs(maxSteps)],
+        // The model only sees bash when the sandbox started.
+        tools: { read, glob, grep, submit_review: submitReview(context, reviewPath), ...(container ? { bash: bash(container) } : {}) },
+        stopWhen: [() => existsSync(reviewPath), stepCountIs(maxSteps)],
         abortSignal: AbortSignal.timeout(hardLimitMinutes * 60_000),
-        prepareStep: ({ initialInstructions }) => {
-          const base = typeof initialInstructions === "string" ? initialInstructions : prompt;
-          if (reached(submitMinutes)) {
-            return {
-              instructions: `${base}\n\n${messages.submitNow}`,
-              activeTools: ["submit_review"],
-            };
-          }
-          if (reached(wrapUpMinutes)) {
-            return {
-              instructions: `${base}\n\n${messages.wrapUp}`,
-            };
-          }
+        prepareStep: () => {
+          const minutes = (Date.now() - start) / 60_000;
+          if (minutes >= submitMinutes) return { instructions: `${prompt}\n\n${messages.submitNow}`, activeTools: ["submit_review"] };
+          if (minutes >= wrapUpMinutes) return { instructions: `${prompt}\n\n${messages.wrapUp}` };
           return undefined;
         },
       });
@@ -95,11 +67,9 @@ export async function review() {
       const outputTokens = result.totalUsage.outputTokens ?? 0;
       log(`Review session finished in ${seconds}s (${result.steps.length} steps, ${inputTokens} in / ${outputTokens} out tokens, model ${modelSpec}).`);
 
-      if (!existsSync(reviewOutputPath)) {
-        throw new Error("The agent ended without submitting a review.");
-      }
+      if (!existsSync(reviewPath)) throw new Error("The agent ended without submitting a review.");
     } finally {
-      sandbox?.close();
+      if (container) stopSandbox(container);
     }
   });
 }

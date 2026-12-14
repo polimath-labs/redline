@@ -24,6 +24,10 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: polimath-labs/redline@v1
+      - uses: oven-sh/setup-bun@v2
+      - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          setup: bun install --frozen-lockfile --ignore-scripts
+          sandbox_image: oven/bun:1

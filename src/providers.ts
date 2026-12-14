@@ -5,66 +5,39 @@ import { createGroq } from "@ai-sdk/groq";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createXai } from "@ai-sdk/xai";
+import { createOpenCode } from "@opencode/ai-sdk-provider";
 import type { LanguageModel } from "ai";
 
-function requireKey(envVar: string, provider: string) {
-  const apiKey = process.env[envVar]?.trim();
-  if (!apiKey) throw new Error(`Missing ${envVar} for provider "${provider}".`);
-  return apiKey;
+function env(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Missing ${name}.`);
+  return value;
 }
 
-export function resolveModel(spec: string): LanguageModel {
-  const trimmed = spec.trim();
-  const separator = trimmed.indexOf("/");
-  if (separator <= 0 || separator === trimmed.length - 1) {
-    throw new Error(`Invalid model "${spec}". Use provider/model format.`);
-  }
-  const provider = trimmed.slice(0, separator);
-  const model = trimmed.slice(separator + 1);
+// The provider in `provider/model` picks the SDK, and each SDK reads its own key.
+const providers: Record<string, (model: string, sessionId: string) => LanguageModel> = {
+  // Go bills the Go subscription and requires a session id.
+  "opencode-go": (model, sessionId) => createOpenCode({ apiKey: env("OPENCODE_API_KEY"), sessionId }).go(model),
+  // The session id keeps the prompt cache warm across steps.
+  opencode: (model, sessionId) => createOpenCode({ apiKey: env("OPENCODE_API_KEY"), sessionId })(model),
+  anthropic: (model) => createAnthropic({ apiKey: env("ANTHROPIC_API_KEY") })(model),
+  openai: (model) => createOpenAI({ apiKey: env("OPENAI_API_KEY") })(model),
+  google: (model) => createGoogleGenerativeAI({ apiKey: env("GOOGLE_GENERATIVE_AI_API_KEY") })(model),
+  openrouter: (model) =>
+    createOpenAICompatible({ name: "openrouter", baseURL: "https://openrouter.ai/api/v1", apiKey: env("OPENROUTER_API_KEY") })(model),
+  xai: (model) => createXai({ apiKey: env("XAI_API_KEY") })(model),
+  groq: (model) => createGroq({ apiKey: env("GROQ_API_KEY") })(model),
+  deepseek: (model) => createDeepSeek({ apiKey: env("DEEPSEEK_API_KEY") })(model),
+  "openai-compatible": (model) =>
+    createOpenAICompatible({ name: "openai-compatible", baseURL: env("OPENAI_BASE_URL"), apiKey: process.env.OPENAI_API_KEY?.trim() || "unused" })(model),
+};
 
-  switch (provider) {
-    case "opencode-go":
-      return createOpenAICompatible({
-        name: "opencode-go",
-        baseURL: "https://opencode.ai/zen/go/v1",
-        apiKey: requireKey("OPENCODE_API_KEY", provider),
-      })(model);
-    case "opencode":
-      return createOpenAICompatible({
-        name: "opencode",
-        baseURL: "https://opencode.ai/zen/v1",
-        apiKey: requireKey("OPENCODE_API_KEY", provider),
-      })(model);
-    case "anthropic":
-      return createAnthropic({ apiKey: requireKey("ANTHROPIC_API_KEY", provider) })(model);
-    case "openai":
-      return createOpenAI({ apiKey: requireKey("OPENAI_API_KEY", provider) })(model);
-    case "google":
-      return createGoogleGenerativeAI({ apiKey: requireKey("GOOGLE_GENERATIVE_AI_API_KEY", provider) })(model);
-    case "openrouter":
-      return createOpenAICompatible({
-        name: "openrouter",
-        baseURL: "https://openrouter.ai/api/v1",
-        apiKey: requireKey("OPENROUTER_API_KEY", provider),
-      })(model);
-    case "xai":
-      return createXai({ apiKey: requireKey("XAI_API_KEY", provider) })(model);
-    case "groq":
-      return createGroq({ apiKey: requireKey("GROQ_API_KEY", provider) })(model);
-    case "deepseek":
-      return createDeepSeek({ apiKey: requireKey("DEEPSEEK_API_KEY", provider) })(model);
-    case "openai-compatible": {
-      const baseURL = process.env.OPENAI_BASE_URL?.trim();
-      if (!baseURL) throw new Error('Missing OPENAI_BASE_URL for provider "openai-compatible".');
-      return createOpenAICompatible({
-        name: "openai-compatible",
-        baseURL,
-        apiKey: process.env.OPENAI_API_KEY?.trim() || "unused",
-      })(model);
-    }
-    default:
-      throw new Error(
-        `Unsupported provider "${provider}". Use one of: opencode-go, opencode, anthropic, openai, google, openrouter, xai, groq, deepseek, openai-compatible.`,
-      );
+export function resolveModel(spec: string, sessionId: string): LanguageModel {
+  const [provider = "", ...rest] = spec.trim().split("/");
+  const model = rest.join("/");
+  const create = providers[provider];
+  if (!create || !model) {
+    throw new Error(`Invalid model "${spec}". Use provider/model with one of: ${Object.keys(providers).join(", ")}.`);
   }
+  return create(model, sessionId);
 }
