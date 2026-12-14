@@ -18,7 +18,7 @@ inputs:
     required: false
     default: high
   setup:
-    description: Optional shell command from the default branch to install repo dependencies before the review.
+    description: Optional shell command to install repo dependencies before the review.
     required: false
     default: ""
   sandbox_image:

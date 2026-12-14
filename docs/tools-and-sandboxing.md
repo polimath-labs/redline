@@ -10,7 +10,7 @@ The reviewer works through these tools:
 
 ## Install dependencies with `setup`
 
-`setup` is off by default. Pass a shell command in your default branch's workflow to install repository dependencies before the review starts. Installed packages let the reviewer inspect type definitions in `node_modules/` or `.venv/`, and let offline checks run when you also enable `sandbox_image`.
+`setup` is off by default. Pass a shell command in your workflow to install repository dependencies before the review starts. Installed packages let the reviewer inspect type definitions in `node_modules/` or `.venv/`, and let offline checks run when you also enable `sandbox_image`.
 
 ```yaml
       - uses: polimath-labs/redline@v0
@@ -23,7 +23,7 @@ The reviewer works through these tools:
 How `setup` runs:
 
 - Redline runs `setup` after `collect` and before `review`. When a run is skipped, such as a draft, a fork, or a no-op rebase, `setup` does not run.
-- Redline reads `setup` from the default branch's workflow file. A pull request cannot change the command.
+- Redline reads `setup` from the pull request's workflow file. Only people with write access can change it, because Redline skips forks.
 - Redline strips `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider API keys before running `setup`.
 - Pass flags that disable package lifecycle scripts, such as `--ignore-scripts`, so untrusted lockfile changes cannot run postinstall hooks.
 

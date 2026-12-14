@@ -39,7 +39,7 @@ flowchart LR
 name: redline
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
 
 permissions:
@@ -58,10 +58,6 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 ```
-
-3. Merge it into your default branch. `pull_request_target` only runs workflows from there.
-
-> We use `pull_request_target` so the workflow always comes from your default branch. A pull request shouldn't change how it gets reviewed.
 
 You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: read` to check out the code.
 
