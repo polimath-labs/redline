@@ -56,7 +56,7 @@ let number = 0;
 let request = { manual: false, full: false, instructions: "" };
 let commentId = 0;
 
-if (name === "pull_request_target" || name === "pull_request") {
+if (name === "pull_request") {
   if (action === "closed") stop("Redline skips closed pull requests.");
   number = count(get(event, "pull_request", "number"));
 } else if (name === "issue_comment") {

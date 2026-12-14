@@ -1,69 +1,72 @@
-# Architecture, providers, and security
+# Architecture and security
+
+How Redline runs a review on your runner, where it keeps its files, and what each step can reach.
+
+```mermaid
+flowchart LR
+  E["Pull request event<br>or /redline review"] --> R[resolve]
+  R -->|draft, closed, fork,<br>no write access| X((skip))
+  R --> C[collect]
+  C -->|no new commits,<br>no-op rebase| X
+  C --> S["setup<br>(optional)"]
+  C -.-> V
+  S --> V[review]
+  V --> P[publish]
+  P --> G["Review and inline<br>comments on the PR"]
+```
 
 ## Pipeline
 
-Redline runs four subcommands from one Node.js bundle (`redline.mjs`):
+Redline runs four subcommands from one Node.js bundle, `redline.mjs`:
 
-1. **`resolve`**: Checks the GitHub event, skips drafts, forks, closed PRs, and unauthorized comments, reacts to `/redline review` commands, and writes `state/trigger.json`.
-2. **`collect`**: Computes the diff (full or incremental since the last posted review), checks whether a rebase left the patch unchanged, gathers unresolved bot threads and stacked PR context, reads `.github/redline/instructions.md` and `AGENTS.md`/`CLAUDE.md` from the base branch, and writes `input/*` and `state/context.json`.
-Between `collect` and `review`, the action runs the optional `setup` command. See [setup-and-sandbox.md](setup-and-sandbox.md).
+1. `resolve` checks the GitHub event, skips drafts, forks, closed PRs, and unauthorized comments, reacts to `/redline review` commands, and writes `state/trigger.json`.
+2. `collect` builds the full or incremental diff and skips no-op rebases. It gathers unresolved bot threads, stacked PRs, and base-branch rules, then writes `input/*` and `state/context.json`.
+3. Between `collect` and `review`, the action runs the optional `setup` command. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-dependencies-with-setup).
+4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `bash`, and `submit_review`. It nudges the agent to wrap up at 10 minutes and locks tools to `submit_review` at 13 minutes. Runs abort at 15 minutes or 120 steps.
+5. `publish` validates `state/review.json`, posts the review and inline comments, and resolves fixed threads. It fails the check when merge risk meets or exceeds `fail_on`.
 
-3. **`review`**: Runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `bash`, and `submit_review`. Enforces a 10-minute wrap-up nudge, a 13-minute submit-only phase (`activeTools: ["submit_review"]`), and a 15-minute hard abort.
-4. **`publish`**: Validates `state/review.json`, posts the PR review and inline comments, resolves threads whose findings are fixed, and fails the check when merge risk meets or exceeds `fail_on`.
+## Artifact layout
 
-## Artifact layout (`REDLINE_DIR`)
+All generated files live outside the repository checkout under `$RUNNER_TEMP/redline`, which Redline reads from `REDLINE_DIR`:
 
-All generated files live outside the repository checkout under `$RUNNER_TEMP/redline` (`REDLINE_DIR`):
+```text
+$RUNNER_TEMP/redline/        REDLINE_DIR
+├── state/                   private to workflow steps, agent tools never see it
+│   ├── trigger.json         resolve writes
+│   ├── context.json         collect writes
+│   └── review.json          review writes, publish reads
+└── input/                   collect writes, agent tools read it at /review/
+    ├── pr.json
+    ├── diff.patch
+    ├── functions.patch
+    ├── related.md
+    ├── pr.patch
+    ├── project.md
+    ├── instructions.md
+    └── request.md
 
-- **`REDLINE_DIR/state/`** (harness-private, never accessible to the agent): `trigger.json`, `context.json`, `review.json`.
-- **`REDLINE_DIR/input/`** (read-only agent inputs, exposed at `/review/`): `pr.json`, `diff.patch`, `functions.patch`, `related.md`, `pr.patch`, `project.md`, `instructions.md`, `request.md`.
-
-Keeping artifacts outside `$GITHUB_WORKSPACE` keeps `git status` clean and prevents agent tools from reading or overwriting harness state.
-
-## Providers and models
-
-Redline calls your model provider directly from your CI runner using your API key. It never routes code through Redline servers.
-
-Redline does not guess the provider from the API key format. The `provider/` prefix in `model` selects the provider SDK, which then reads that provider's environment variable:
-
-| Provider          | `model` prefix       | Environment variable                            | Notes |
-| ----------------- | -------------------- | ----------------------------------------------- | ----- |
-| OpenCode Go       | `opencode-go/`       | `OPENCODE_API_KEY`                              | Uses `@opencode/ai-sdk-provider` (`opencode.go()`) against `opencode.ai/inference/go` with `x-opencode-session`. Bills to your Go subscription. |
-| OpenCode Console  | `opencode/`          | `OPENCODE_API_KEY`                              | Uses `@opencode/ai-sdk-provider` (`opencode()`) against `opencode.ai/inference` on each model's native API (Messages, Responses, Gemini, or Chat Completions). Bills to workspace balance. |
-| Anthropic         | `anthropic/`         | `ANTHROPIC_API_KEY`                             | Direct Anthropic Messages API. |
-| OpenAI            | `openai/`            | `OPENAI_API_KEY`                                | Direct OpenAI API. |
-| Google            | `google/`            | `GOOGLE_GENERATIVE_AI_API_KEY`                  | Direct Gemini API. |
-| OpenRouter        | `openrouter/`        | `OPENROUTER_API_KEY`                            | OpenAI-compatible at `openrouter.ai/api/v1`. |
-| xAI               | `xai/`               | `XAI_API_KEY`                                   | Direct xAI API. |
-| Groq              | `groq/`              | `GROQ_API_KEY`                                  | Direct Groq API. |
-| DeepSeek          | `deepseek/`          | `DEEPSEEK_API_KEY`                              | Direct DeepSeek API. |
-| OpenAI-compatible | `openai-compatible/` | `OPENAI_BASE_URL` (+ optional `OPENAI_API_KEY`) | Self-hosted or proxy endpoints. |
-
-### Custom OpenAI-compatible endpoints
-
-To use a self-hosted model server or internal proxy (such as vLLM, Ollama, or LiteLLM), set `model: openai-compatible/<model>` and pass `OPENAI_BASE_URL`:
-
-```yaml
-      - uses: polimath-labs/redline@v1
-        env:
-          OPENAI_BASE_URL: https://llm.internal.example/v1
-          OPENAI_API_KEY: ${{ secrets.INTERNAL_LLM_KEY }}
-        with:
-          model: openai-compatible/qwen3-coder
+$GITHUB_WORKSPACE/           pull request head checkout, agent tools read it at /repo
 ```
 
-### Change models with a repository variable
-
-Use [`templates/redline.yml`](../templates/redline.yml) to read the model from `REDLINE_MODEL` under Settings, Secrets and variables, Actions, Variables. When it's empty, Redline falls back to `opencode-go/glm-5.3-flash`.
+Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean and stops agent tools from reading or overwriting internal state.
 
 ## Stacked PRs and rebase skipping
 
-- Every posted review includes `<!-- redline:base <ref> -->` and `<!-- redline:patch <patch-id> -->` (from `git patch-id --stable`).
-- If an automatic run triggers after a rebase or base-branch merge whose normalized patch matches the last review, `collect` skips the redundant LLM run. Manual `/redline review` requests still run.
-- When open PRs chain via `head.ref` and `base.ref`, `collect` writes the ordered chain into `pr.json` under `stack`.
+- Every posted review includes `<!-- redline:base <ref> -->` and `<!-- redline:patch <patch-id> -->`, computed with `git patch-id --stable`.
+- On an automatic run after a rebase or base-branch merge, `collect` compares the normalized patch to the last review. If it matches, `collect` skips the LLM run. Manual `/redline review` requests still run.
+- When open PRs chain through `head.ref` and `base.ref`, `collect` writes the ordered chain into `pr.json` under `stack`.
+
+## Security boundaries
+
+- Rules, `AGENTS.md` and `CLAUDE.md` come from the base branch, never from the PR head.
+- The workflow file comes from the PR. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
+- Untrusted PR text never enters a shell command or step output. Redline passes it through files or data-only environment variables.
+- `setup` runs with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
+- `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `bash`.
+- Fork PRs are skipped so untrusted branches cannot prompt-inject the model into leaking your API key.
 
 ## Release distribution
 
 - `dist/` is gitignored and never committed.
-- Pushing a bumped `package.json` version (`X.Y.Z`, strictly above the latest `v*.*.*` tag) to `main` triggers `.github/workflows/release.yml`. It typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
-- `action.yml` downloads and sha256-verifies `redline.mjs` (cached by version) and runs it on the runner's preinstalled Node.js. If a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.
+- Pushing a bumped `package.json` version above the latest `v*.*.*` tag to the `main` branch triggers `.github/workflows/release.yml`. The workflow typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
+- `action.yml` downloads and sha256-verifies `redline.mjs`, caches it by version, and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.
