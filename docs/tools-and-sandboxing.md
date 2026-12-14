@@ -10,7 +10,7 @@ The reviewer works through these tools:
 
 ## Install dependencies with `setup`
 
-`setup` is off by default. Pass a shell command in your workflow to install repository dependencies before the review starts. Installed packages let the reviewer inspect type definitions in `node_modules/` or `.venv/`, and let offline checks run when you also enable `sandbox_image`.
+`setup` is off by default. Pass a shell command in your workflow to install repository dependencies before the review starts. Pair it with `sandbox_image`, so the reviewer can search installed packages and run offline checks.
 
 ```yaml
       - uses: polimath-labs/redline@v0

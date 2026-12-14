@@ -28,6 +28,4 @@ jobs:
       - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        with:
-          setup: bun install --frozen-lockfile --ignore-scripts
-          sandbox_image: oven/bun:1
+          
