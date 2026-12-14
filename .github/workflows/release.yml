@@ -1,0 +1,82 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::package.json version '$version' must be plain X.Y.Z semver."
+            exit 1
+          fi
+          latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1 | sed 's/^v//')
+          if [[ "$version" == "$latest" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Version $version is already released."
+            exit 0
+          fi
+          if [[ -n "$latest" ]]; then
+            highest=$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)
+            if [[ "$highest" != "$version" ]]; then
+              echo "::error::package.json version $version must be greater than latest release $latest."
+              exit 1
+            fi
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "major=${version%%.*}" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ steps.version.outputs.changed == 'true' }}
+        with:
+          bun-version: latest
+
+      - name: Install
+        if: ${{ steps.version.outputs.changed == 'true' }}
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck and build
+        if: ${{ steps.version.outputs.changed == 'true' }}
+        run: |
+          bun run typecheck
+          bun run build
+
+      - name: Create release
+        if: ${{ steps.version.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MAJOR: ${{ steps.version.outputs.major }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" \
+            dist/redline.mjs \
+            dist/checksums.txt \
+            --title "v$VERSION" --generate-notes
+          git tag -fa "v$MAJOR" -m "Release v$MAJOR" "v$VERSION"
+          git push --force origin "refs/tags/v$MAJOR"

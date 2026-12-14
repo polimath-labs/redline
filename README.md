@@ -13,7 +13,7 @@
 
 ---
 
-Redline runs an [opencode](https://opencode.ai) agent in **your** CI runners to review your pull requests. We don't collect any data, however your code goes to the model provider you pick and nowhere else.
+Redline runs an AI review agent in **your** CI runners to review your pull requests. We don't collect any data, however your code goes to the model provider you pick and nowhere else.
 
 Each review posts one comment on the pull request with:
 
@@ -66,7 +66,7 @@ jobs:
 
 You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews and react to commands, and `contents: read` to check out the code.
 
-Redline runs on Linux x64 runners only, like `ubuntu-latest`.
+Redline runs on any Linux or macOS runner with Node.js, including GitHub-hosted (`ubuntu-latest`, `ubuntu-24.04-arm`), Blacksmith, Depot, and self-hosted runners.
 
 ### Team rules
 
@@ -94,7 +94,7 @@ The default model is `opencode-go/glm-5.3-flash`. To use another, set `model` an
           model: anthropic/claude-opus-5-5
 ```
 
-Keys work the way they do when you run opencode in your shell. Each provider reads its usual environment variable. Pick a model that supports tool calls, since the agent reads files and submits its review through tools.
+Each provider reads its usual environment variable. Pick a model that supports tool calls, since the agent reads files and submits its review through tools.
 
 | Provider   | `model` prefix              | Environment variable           |
 | ---------- | --------------------------- | ------------------------------ |
@@ -107,7 +107,7 @@ Keys work the way they do when you run opencode in your shell. Each provider rea
 | Groq       | `groq/`                     | `GROQ_API_KEY`                 |
 | DeepSeek   | `deepseek/`                 | `DEEPSEEK_API_KEY`             |
 
-For anything else, take the model name and variable from opencode's [providers list](https://opencode.ai/docs/providers/).
+For any OpenAI-compatible endpoint, set `model: openai-compatible/<model>` and pass `OPENAI_BASE_URL` (and `OPENAI_API_KEY` if required).
 
 To change models without touching the workflow, use [`templates/redline.yml`](templates/redline.yml). It reads the model from the `REDLINE_MODEL` repository variable, which you set under Settings → Secrets and variables → Actions → Variables. When it's empty, Redline uses the default.
 
