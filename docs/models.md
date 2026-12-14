@@ -7,7 +7,7 @@ Pick the model Redline reviews with, and pass that provider's API key.
 Redline defaults to `opencode-go/glm-5.3-flash`. To pick another model, set `model` in `provider/model` format and pass that provider's API key in `env`:
 
 ```yaml
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
@@ -38,7 +38,7 @@ Redline does not guess the provider from the API key format. The `provider/` pre
 To point Redline at vLLM, Ollama, LiteLLM, or an internal proxy, set `model` to `openai-compatible/<model>` and pass `OPENAI_BASE_URL`:
 
 ```yaml
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           OPENAI_BASE_URL: https://llm.internal.example/v1
           OPENAI_API_KEY: ${{ secrets.INTERNAL_LLM_KEY }}

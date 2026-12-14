@@ -59,7 +59,7 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 ## Security boundaries
 
 - Rules, `AGENTS.md` and `CLAUDE.md` come from the base branch, never from the PR head.
-- The workflow file comes from the PR. Only people with write access can change it, because Redline skips forks.
+- The workflow file comes from the PR. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
 - Untrusted PR text never enters a shell command or step output. Redline passes it through files or data-only environment variables.
 - `setup` runs with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
 - `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `bash`.

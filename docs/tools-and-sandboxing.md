@@ -13,7 +13,7 @@ The reviewer works through these tools:
 `setup` is off by default. Pass a shell command in your workflow to install repository dependencies before the review starts. Pair it with `sandbox_image`, so the reviewer can search installed packages and run offline checks.
 
 ```yaml
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
@@ -23,7 +23,7 @@ The reviewer works through these tools:
 How `setup` runs:
 
 - Redline runs `setup` after `collect` and before `review`. When a run is skipped, such as a draft, a fork, or a no-op rebase, `setup` does not run.
-- Redline reads `setup` from the pull request's workflow file. Only people with write access can change it, because Redline skips forks.
+- Redline reads `setup` from the pull request's workflow file. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
 - Redline strips `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider API keys before running `setup`.
 - Pass flags that disable package lifecycle scripts, such as `--ignore-scripts`, so untrusted lockfile changes cannot run postinstall hooks.
 
@@ -33,7 +33,7 @@ Bun:
 
 ```yaml
       - uses: oven-sh/setup-bun@v2
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
@@ -45,7 +45,7 @@ Python with `uv`:
 
 ```yaml
       - uses: astral-sh/setup-uv@v6
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
@@ -58,7 +58,7 @@ Python with `uv`:
 The `bash` tool is off by default. To enable it, set `sandbox_image` to a Docker image that contains the tools the reviewer needs:
 
 ```yaml
-      - uses: polimath-labs/redline@v0
+      - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
