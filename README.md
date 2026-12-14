@@ -23,13 +23,6 @@ Each review posts one comment on the pull request with:
 
 A clean pull request gets "Good to merge" and no findings.
 
-```mermaid
-flowchart LR
-  A["Pull request<br>opened or pushed"] --> B["Redline on<br>your runner"]
-  B <--> M["Your model<br>provider"]
-  B --> C["Review and inline<br>comments on the PR"]
-```
-
 ## Setup
 
 1. Add your provider's key as a repository secret under Settings > Secrets and variables > Actions. The default model, `opencode-go/glm-5.3-flash`, uses `OPENCODE_API_KEY`. Other providers are in [Models and keys](docs/models.md).
