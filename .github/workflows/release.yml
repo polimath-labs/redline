@@ -7,14 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Semver level to bump
+        description: Semver level to bump (for major releases, set version in package.json first)
         required: true
         type: choice
-        default: patch
+        default: minor
         options:
-          - patch
           - minor
-          - major
+          - patch
 
 permissions:
   contents: write
@@ -82,17 +81,25 @@ jobs:
           BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
+          version=$(jq -r .version package.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::package.json version '$version' must be plain X.Y.Z semver."
+            exit 1
+          fi
           latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1 | sed 's/^v//')
           previous="${latest:+v$latest}"
           latest="${latest:-0.0.0}"
-          IFS=. read -r major minor patch <<< "$latest"
-          case "$BUMP" in
-            major) version="$((major + 1)).0.0" ;;
-            minor) version="$major.$((minor + 1)).0" ;;
-            patch) version="$major.$minor.$((patch + 1))" ;;
-            *) echo "::error::Unknown bump '$BUMP'."; exit 1 ;;
-          esac
-          npm version "$version" --no-git-tag-version
+          highest=$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)
+          # Ship package.json as-is if already bumped above the latest tag (including major releases); otherwise bump from the tag.
+          if [[ "$highest" == "$latest" ]]; then
+            IFS=. read -r major minor patch <<< "$latest"
+            case "$BUMP" in
+              minor) version="$major.$((minor + 1)).0" ;;
+              patch) version="$major.$minor.$((patch + 1))" ;;
+              *) echo "::error::Unknown bump '$BUMP'."; exit 1 ;;
+            esac
+            npm version "$version" --no-git-tag-version
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
@@ -113,9 +120,15 @@ jobs:
           set -euo pipefail
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git commit -m "Release v$VERSION" package.json
-          git tag -a "v$VERSION" -m "Release v$VERSION"
-          git push --atomic origin HEAD:main "v$VERSION"
+          if ! git diff --quiet package.json; then
+            git commit -m "Release v$VERSION" package.json
+          fi
+          push_refs=(HEAD:main)
+          if ! git rev-parse "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            git tag -a "v$VERSION" -m "Release v$VERSION"
+            push_refs+=("v$VERSION")
+          fi
+          git push --atomic origin "${push_refs[@]}"
           notes_args=(--generate-notes)
           if [[ -n "$PREVIOUS" ]]; then
             notes_args+=(--notes-start-tag "$PREVIOUS")
