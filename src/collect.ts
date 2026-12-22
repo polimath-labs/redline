@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { api, command, commentSchema, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
+import { api, command, commentSchema, ghApi, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
 import { marker, readJson, runSchema, triggerSchema } from "./schema";
 
 const lockfiles = [":(exclude)bun.lock", ":(exclude)package-lock.json", ":(exclude)yarn.lock", ":(exclude)pnpm-lock.yaml"];
@@ -10,31 +10,35 @@ function git(args: string[]) {
   return command("git", ["-c", "core.quotePath=false", ...args]);
 }
 
+const threadCommentsSchema = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      databaseId: Schema.Number,
+      url: Schema.String,
+      body: Schema.String,
+      createdAt: Schema.String,
+      authorAssociation: Schema.String,
+      author: Schema.NullOr(Schema.Struct({ __typename: Schema.String, login: Schema.String })),
+    }),
+  ),
+});
 // Closed threads keep Redline from reopening dismissed findings.
 const threadSchema = Schema.Struct({
   id: Schema.String,
   isResolved: Schema.Boolean,
   path: Schema.String,
   line: Schema.NullOr(Schema.Number),
-  comments: Schema.Struct({
-    nodes: Schema.Array(
-      Schema.Struct({
-        databaseId: Schema.Number,
-        url: Schema.String,
-        body: Schema.String,
-        createdAt: Schema.String,
-        authorAssociation: Schema.String,
-        author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
-      }),
-    ),
-  }),
+  first: threadCommentsSchema,
+  recent: threadCommentsSchema,
 });
+// The first comment identifies a Redline finding, even when a long thread pushes it out of the recent 100.
 const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { id isResolved path line comments(first: 100) { nodes { databaseId url body createdAt authorAssociation author { login } } } }
+    nodes { id isResolved path line first: comments(first: 1) { ...comments } recent: comments(last: 100) { ...comments } }
   } } }
-}`;
+}
+fragment comments on PullRequestReviewCommentConnection { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
 
 const openPullSchema = Schema.Struct({
@@ -44,14 +48,8 @@ const openPullSchema = Schema.Struct({
   base: Schema.Struct({ ref: Schema.String }),
 });
 
-function stackContext(repository: string, currentPr: number, headRef: string | undefined, baseRef: string) {
+function stackContext(open: (typeof openPullSchema.Type)[], currentPr: number, headRef: string | undefined, baseRef: string) {
   if (!headRef) return undefined;
-  let open: ReadonlyArray<typeof openPullSchema.Type> = [];
-  try {
-    open = pages(`repos/${repository}/pulls?state=open&per_page=100`, openPullSchema);
-  } catch {
-    return undefined;
-  }
   const byHead = new Map(open.map((item) => [item.head.ref, item]));
   const byBase = new Map<string, (typeof openPullSchema.Type)[]>();
   for (const item of open) {
@@ -102,6 +100,8 @@ function patchId(diff: string) {
   return command("git", ["patch-id", "--stable"], diff).trim().split(/\s+/)[0] ?? "";
 }
 
+type Reply = { author: string; association: string; at: string; body: string };
+
 type FindingThread = {
   id: number;
   thread: string;
@@ -111,13 +111,12 @@ type FindingThread = {
   path: string;
   line: number | null;
   url: string;
-  replies: Array<{ author: string; association: string; at: string; body: string }>;
+  replies: Reply[];
 };
 
-function reviewThreads(repository: string, pr: number) {
+async function reviewThreads(repository: string, pr: number) {
   const [owner, repo] = repository.split("/");
-  const lines = command("gh", [
-    "api",
+  const lines = await ghApi([
     "graphql",
     "--paginate",
     "--jq",
@@ -133,16 +132,20 @@ function reviewThreads(repository: string, pr: number) {
   ]);
   const open: FindingThread[] = [];
   const closed: FindingThread[] = [];
-  const redlineCommentIds = new Set<number>();
-  const resolvedCommentIds = new Set<number>();
+  const inline: Array<Reply & { kind: string; path: string; line: number | null; resolved: boolean }> = [];
 
   for (const line of lines.split("\n").filter(Boolean)) {
     const thread = Schema.decodeUnknownSync(threadSchema)(JSON.parse(line));
-    const first = thread.comments.nodes[0];
+    const first = thread.first.nodes[0];
+    const toReply = (comment: (typeof thread.recent.nodes)[number]): Reply => ({
+      author: comment.author?.login ?? "unknown",
+      association: comment.authorAssociation,
+      at: comment.createdAt,
+      body: comment.body,
+    });
     const bot = first?.author?.login === "github-actions" || first?.author?.login === "github-actions[bot]";
     const match = bot && first?.body.startsWith(marker) ? heading.exec(first.body) : null;
     if (first && match?.[1] && match[2]) {
-      for (const comment of thread.comments.nodes) redlineCommentIds.add(comment.databaseId);
       const item: FindingThread = {
         id: first.databaseId,
         thread: thread.id,
@@ -152,19 +155,15 @@ function reviewThreads(repository: string, pr: number) {
         path: thread.path,
         line: thread.line,
         url: first.url,
-        replies: thread.comments.nodes.slice(1).map((comment) => ({
-          author: comment.author?.login ?? "unknown",
-          association: comment.authorAssociation,
-          at: comment.createdAt,
-          body: comment.body,
-        })),
+        replies: thread.recent.nodes.filter((comment) => comment.databaseId !== first.databaseId).map(toReply),
       };
       (thread.isResolved ? closed : open).push(item);
-    } else if (thread.isResolved) {
-      for (const comment of thread.comments.nodes) resolvedCommentIds.add(comment.databaseId);
+    } else {
+      const people = thread.recent.nodes.filter((comment) => comment.body && comment.author?.__typename === "User");
+      inline.push(...people.map((comment) => ({ kind: "inline", path: thread.path, line: thread.line, resolved: thread.isResolved, ...toReply(comment) })));
     }
   }
-  return { open, closed, redlineCommentIds, resolvedCommentIds };
+  return { open, closed, inline };
 }
 
 // A regular file from the base branch, so a pull request can't change the rules it's reviewed against.
@@ -208,7 +207,7 @@ function addedLines(diff: string) {
   return added;
 }
 
-main(() => {
+main(async () => {
   const trigger = readJson(join(stateDir, "trigger.json"), triggerSchema);
   const run = Schema.decodeUnknownSync(runSchema)({
     repository: process.env.GITHUB_REPOSITORY,
@@ -219,8 +218,14 @@ main(() => {
     failOn: process.env.FAIL_ON,
   });
   const endpoint = `repos/${run.repository}/pulls/${run.pr}`;
-  const pull = api([endpoint], pullSchema);
-  const reviews = pages(`${endpoint}/reviews?per_page=100`, commentSchema);
+  const [pull, reviews, threads, issueComments, openPulls] = await Promise.all([
+    api([endpoint], pullSchema),
+    pages(`${endpoint}/reviews?per_page=100`, commentSchema),
+    reviewThreads(run.repository, run.pr),
+    pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema),
+    // The stack is extra context, so a failed lookup doesn't stop the review.
+    pages(`repos/${run.repository}/pulls?state=open&per_page=100`, openPullSchema).catch(() => []),
+  ]);
 
   // The checkpoint is the commit Redline's last posted review covered. Only the workflow's own reviews count.
   const last = reviews.findLast((review) => review.user?.login === "github-actions[bot]" && review.body?.startsWith(marker) && review.commit_id);
@@ -269,26 +274,21 @@ main(() => {
   if (files.length > 200 || diff.length > 300_000) {
     throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
   }
-  const threads = reviewThreads(run.repository, run.pr);
-  const relevant = (item: typeof commentSchema.Type) =>
-    Boolean(item.body) && item.user?.type === "User" && !(item.id !== undefined && threads.redlineCommentIds.has(item.id));
+  const relevant = (item: typeof commentSchema.Type) => Boolean(item.body) && item.user?.type === "User";
   const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
     kind,
     author: item.user?.login,
     association: item.author_association,
     at: item.created_at ?? item.submitted_at,
-    path: item.path,
-    line: item.line,
-    ...(item.id !== undefined && threads.resolvedCommentIds.has(item.id) ? { resolved: true } : {}),
     body: item.body,
   });
   const conversation = [
-    ...pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("comment")),
+    ...issueComments.filter(relevant).map(entry("comment")),
     ...reviews.filter(relevant).map(entry("review")),
-    ...pages(`${endpoint}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("inline")),
+    ...threads.inline,
   ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
   const previous = threads.open.map(({ id, thread, severity, title, path, line, url }) => ({ id, thread, severity, title, path, line, url }));
-  const stack = stackContext(run.repository, run.pr, pull.head.ref, trigger.baseRef);
+  const stack = stackContext(openPulls, run.pr, pull.head.ref, trigger.baseRef);
 
   rmSync(inputDir, { recursive: true, force: true });
   mkdirSync(inputDir, { recursive: true });

@@ -86,7 +86,9 @@ if (name === "pull_request") {
 }
 
 if (!number) stop("The event has no pull request.");
-const data = gh(`repos/${repository}/pulls/${number}`);
+// The event already carries the pull request. Comments don't include it, and a re-run replays the old event, so those ask GitHub.
+const fresh = name === "pull_request" && process.env.GITHUB_RUN_ATTEMPT === "1";
+const data = fresh ? get(event, "pull_request") : gh(`repos/${repository}/pulls/${number}`);
 const pull: Pull = {
   number: count(get(data, "number")),
   state: text(get(data, "state")),
