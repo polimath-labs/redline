@@ -68,12 +68,10 @@ By default, a `high` risk fails the workflow run after the review posts. Set `fa
 ```yaml
         with:
           fail_on: medium
-          max_findings: 10
 ```
 
 - `fail_on: high` fails on `high` risk.
 - `fail_on: medium` fails on `medium` or `high` risk.
 - `fail_on: never` posts the review and never fails the check.
-- `max_findings` caps how many new findings one review can post. The default is `10`.
 
 To block merges on a failed review, add the `review` check from the `redline` workflow as a required status check in branch protection.

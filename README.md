@@ -116,7 +116,6 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 | Input           | Default                     | Description                                                                                        |
 | --------------- | --------------------------- | -------------------------------------------------------------------------------------------------- |
 | `model`         | required                    | Model in `provider/model` format.                                                                  |
-| `max_findings`  | `10`                        | The most findings one review can post.                                                             |
 | `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.                             |
 | `setup`         | empty                       | Shell command that installs tools and dependencies inside the sandbox before the review.            |
 | `sandbox_image` | empty                       | Docker image for the networkless read-only `shell` tool. Defaults to Redline's image when `setup` is set. |

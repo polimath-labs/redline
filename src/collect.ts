@@ -214,7 +214,6 @@ main(async () => {
     pr: trigger.pr,
     head: trigger.head,
     base: trigger.base,
-    maxFindings: Number(process.env.MAX_FINDINGS),
     failOn: process.env.FAIL_ON,
   });
   const endpoint = `repos/${run.repository}/pulls/${run.pr}`;

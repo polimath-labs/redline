@@ -8,10 +8,6 @@ inputs:
   model:
     description: The model to use for the review, in provider/model format.
     required: true
-  max_findings:
-    description: The most findings one review can post.
-    required: false
-    default: "10"
   fail_on:
     description: Fail the run at this merge risk or above. One of high, medium or never.
     required: false
@@ -97,7 +93,6 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         REDLINE_DIR: ${{ runner.temp }}/redline
-        MAX_FINDINGS: ${{ inputs.max_findings || '10' }}
         FAIL_ON: ${{ inputs.fail_on || 'high' }}
       run: node "${{ steps.bundle.outputs.path }}" collect
 
