@@ -126,9 +126,14 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
   else if (level === "low" && (report.status === "incomplete" || has("medium"))) level = "medium";
 
   const priority = { high: 0, medium: 1, low: 2 };
+  const note = ` (Raised to ${level} due to open findings or incomplete coverage.)`;
+  const reason =
+    level !== report.mergeRisk.level
+      ? `${report.mergeRisk.reason.slice(0, 300 - note.length)}${note}`
+      : report.mergeRisk.reason;
   return {
     ...report,
-    mergeRisk: { ...report.mergeRisk, level },
+    mergeRisk: { level, reason },
     findings: report.findings.toSorted((a, b) => priority[a.severity] - priority[b.severity]),
   };
 }
