@@ -24,7 +24,7 @@ const threadSchema = Schema.Struct({
         body: Schema.String,
         createdAt: Schema.String,
         authorAssociation: Schema.String,
-        author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+        author: Schema.NullOr(Schema.Struct({ __typename: Schema.String, login: Schema.String })),
       }),
     ),
   }),
@@ -32,7 +32,7 @@ const threadSchema = Schema.Struct({
 const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { id isResolved path line comments(first: 100) { nodes { databaseId url body createdAt authorAssociation author { login } } } }
+    nodes { id isResolved path line comments(first: 100) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } } }
   } } }
 }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
@@ -96,6 +96,8 @@ function patchId(diff: string) {
   return command("git", ["patch-id", "--stable"], diff).trim().split(/\s+/)[0] ?? "";
 }
 
+type Reply = { author: string; association: string; at: string; body: string };
+
 type FindingThread = {
   id: number;
   thread: string;
@@ -105,7 +107,7 @@ type FindingThread = {
   path: string;
   line: number | null;
   url: string;
-  replies: Array<{ author: string; association: string; at: string; body: string }>;
+  replies: Reply[];
 };
 
 async function reviewThreads(repository: string, pr: number) {
@@ -126,16 +128,20 @@ async function reviewThreads(repository: string, pr: number) {
   ]);
   const open: FindingThread[] = [];
   const closed: FindingThread[] = [];
-  const redlineCommentIds = new Set<number>();
-  const resolvedCommentIds = new Set<number>();
+  const inline: Array<Reply & { kind: string; path: string; line: number | null; resolved: boolean }> = [];
 
   for (const line of lines.split("\n").filter(Boolean)) {
     const thread = Schema.decodeUnknownSync(threadSchema)(JSON.parse(line));
-    const first = thread.comments.nodes[0];
+    const [first, ...rest] = thread.comments.nodes;
+    const toReply = (comment: (typeof thread.comments.nodes)[number]): Reply => ({
+      author: comment.author?.login ?? "unknown",
+      association: comment.authorAssociation,
+      at: comment.createdAt,
+      body: comment.body,
+    });
     const bot = first?.author?.login === "github-actions" || first?.author?.login === "github-actions[bot]";
     const match = bot && first?.body.startsWith(marker) ? heading.exec(first.body) : null;
     if (first && match?.[1] && match[2]) {
-      for (const comment of thread.comments.nodes) redlineCommentIds.add(comment.databaseId);
       const item: FindingThread = {
         id: first.databaseId,
         thread: thread.id,
@@ -145,19 +151,15 @@ async function reviewThreads(repository: string, pr: number) {
         path: thread.path,
         line: thread.line,
         url: first.url,
-        replies: thread.comments.nodes.slice(1).map((comment) => ({
-          author: comment.author?.login ?? "unknown",
-          association: comment.authorAssociation,
-          at: comment.createdAt,
-          body: comment.body,
-        })),
+        replies: rest.map(toReply),
       };
       (thread.isResolved ? closed : open).push(item);
-    } else if (thread.isResolved) {
-      for (const comment of thread.comments.nodes) resolvedCommentIds.add(comment.databaseId);
+    } else {
+      const people = thread.comments.nodes.filter((comment) => comment.body && comment.author?.__typename === "User");
+      inline.push(...people.map((comment) => ({ kind: "inline", path: thread.path, line: thread.line, resolved: thread.isResolved, ...toReply(comment) })));
     }
   }
-  return { open, closed, redlineCommentIds, resolvedCommentIds };
+  return { open, closed, inline };
 }
 
 // A regular file from the base branch, so a pull request can't change the rules it's reviewed against.
@@ -212,12 +214,11 @@ main(async () => {
     failOn: process.env.FAIL_ON,
   });
   const endpoint = `repos/${run.repository}/pulls/${run.pr}`;
-  const [pull, reviews, threads, issueComments, inlineComments, openPulls] = await Promise.all([
+  const [pull, reviews, threads, issueComments, openPulls] = await Promise.all([
     api([endpoint], pullSchema),
     pages(`${endpoint}/reviews?per_page=100`, commentSchema),
     reviewThreads(run.repository, run.pr),
     pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema),
-    pages(`${endpoint}/comments?per_page=100`, commentSchema),
     // The stack is extra context, so a failed lookup doesn't stop the review.
     pages(`repos/${run.repository}/pulls?state=open&per_page=100`, openPullSchema).catch(() => []),
   ]);
@@ -269,22 +270,18 @@ main(async () => {
   if (files.length > 200 || diff.length > 300_000) {
     throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
   }
-  const relevant = (item: typeof commentSchema.Type) =>
-    Boolean(item.body) && item.user?.type === "User" && !(item.id !== undefined && threads.redlineCommentIds.has(item.id));
+  const relevant = (item: typeof commentSchema.Type) => Boolean(item.body) && item.user?.type === "User";
   const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
     kind,
     author: item.user?.login,
     association: item.author_association,
     at: item.created_at ?? item.submitted_at,
-    path: item.path,
-    line: item.line,
-    ...(item.id !== undefined && threads.resolvedCommentIds.has(item.id) ? { resolved: true } : {}),
     body: item.body,
   });
   const conversation = [
     ...issueComments.filter(relevant).map(entry("comment")),
     ...reviews.filter(relevant).map(entry("review")),
-    ...inlineComments.filter(relevant).map(entry("inline")),
+    ...threads.inline,
   ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
   const previous = threads.open.map(({ id, thread, severity, title, path, line, url }) => ({ id, thread, severity, title, path, line, url }));
   const stack = stackContext(openPulls, run.pr, pull.head.ref, trigger.baseRef);

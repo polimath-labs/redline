@@ -24,15 +24,12 @@ export const pullSchema = Schema.Struct({
 });
 
 export const commentSchema = Schema.Struct({
-  id: Schema.optional(Schema.Number),
   body: Schema.NullOr(Schema.String),
   user: userSchema,
   author_association: Schema.optional(Schema.String),
   created_at: Schema.optional(Schema.String),
   submitted_at: Schema.optional(Schema.NullOr(Schema.String)),
   commit_id: Schema.optional(Schema.NullOr(Schema.String)),
-  path: Schema.optional(Schema.String),
-  line: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
 export function safeText(text: string) {
