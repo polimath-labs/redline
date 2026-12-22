@@ -152,10 +152,10 @@ export function submitReview(context: typeof contextSchema.Type, outputPath: str
   });
 }
 
-export function bash(container: string) {
+export function shell(container: string) {
   return tool({
     description:
-      "Run a shell command inside a networkless read-only container. The repository is mounted read-only at /repo (working directory), review inputs at /review, and /tmp is writable scratch space. Use this for git log, git blame, offline typecheck/lint checks, or searching pipelines.",
+      "Run a shell command inside a networkless read-only container. The repository is mounted read-only at /repo (working directory), setup tools sit read-only at /home/redline, review inputs sit at /review, and /tmp is writable scratch space. Use this for git log, git blame, or offline typecheck, lint, test, and build checks.",
     inputSchema: Schema.toStandardJSONSchemaV1(
       Schema.toStandardSchemaV1(
         Schema.Struct({

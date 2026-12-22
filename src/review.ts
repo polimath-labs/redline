@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateText, stepCountIs } from "ai";
-import { inputDir, log, main, stateDir } from "./github";
+import { homeDir, inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
-import { startSandbox, stopSandbox } from "./sandbox";
+import { resolveSandboxImage, startSandbox, stopSandbox } from "./sandbox";
 import { contextSchema, readJson } from "./schema";
-import { bash, glob, grep, read, submitReview } from "./tools";
+import { glob, grep, read, shell, submitReview } from "./tools";
 
 const messages = {
   wrapUp:
@@ -35,7 +35,8 @@ export async function review(): Promise<void> {
     if (!modelSpec) throw new Error("No model set. Set the model input in provider/model format.");
     const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
     const start = Date.now();
-    const container = startSandbox(process.env.SANDBOX_IMAGE?.trim() ?? "", process.cwd(), inputDir);
+    const sandboxImage = resolveSandboxImage(process.env.SANDBOX_IMAGE, Boolean(process.env.REDLINE_SETUP?.trim()));
+    const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir);
 
     const userPrompt = [
       `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
@@ -51,8 +52,8 @@ export async function review(): Promise<void> {
         model,
         instructions: prompt,
         prompt: userPrompt,
-        // The model only sees bash when the sandbox started.
-        tools: { read, glob, grep, submit_review: submitReview(context, reviewPath), ...(container ? { bash: bash(container) } : {}) },
+        // The model only sees shell when the sandbox started.
+        tools: { read, glob, grep, submit_review: submitReview(context, reviewPath), ...(container ? { shell: shell(container) } : {}) },
         stopWhen: [() => existsSync(reviewPath), stepCountIs(maxSteps)],
         abortSignal: AbortSignal.timeout(hardLimitMinutes * 60_000),
         prepareStep: () => {

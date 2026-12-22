@@ -17,11 +17,11 @@ inputs:
     required: false
     default: high
   setup:
-    description: Optional shell command to install repo dependencies before the review.
+    description: Optional shell command to install tools and repo dependencies inside the sandbox before the review.
     required: false
     default: ""
   sandbox_image:
-    description: Optional Docker image to enable the networkless read-only bash tool (for example, node:24-bookworm).
+    description: Optional Docker image to enable the networkless read-only shell tool (defaults to ghcr.io/polimath-labs/redline-sandbox when setup is set).
     required: false
     default: ""
 
@@ -101,14 +101,16 @@ runs:
       if: steps.collect.outputs.review == 'true' && inputs.setup != ''
       shell: bash
       env:
+        REDLINE_DIR: ${{ runner.temp }}/redline
         REDLINE_SETUP: ${{ inputs.setup }}
+        SANDBOX_IMAGE: ${{ inputs.sandbox_image }}
       run: |
         set -euo pipefail
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
           -u OPENCODE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY \
           -u GOOGLE_GENERATIVE_AI_API_KEY -u OPENROUTER_API_KEY \
           -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY -u AI_GATEWAY_API_KEY \
-          bash -eo pipefail -c "$REDLINE_SETUP"
+          node "${{ steps.bundle.outputs.path }}" setup
 
     - name: Review
       if: steps.collect.outputs.review == 'true'
@@ -118,6 +120,7 @@ runs:
         PR_NUMBER: ${{ steps.resolve.outputs.pr }}
         REDLINE_DIR: ${{ runner.temp }}/redline
         SANDBOX_IMAGE: ${{ inputs.sandbox_image }}
+        REDLINE_SETUP: ${{ inputs.setup }}
       run: |
         set -euo pipefail
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \

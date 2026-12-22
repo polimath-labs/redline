@@ -8,6 +8,7 @@ import { errorMessage } from "./schema";
 export const redlineDir = process.env.REDLINE_DIR || join(process.env.RUNNER_TEMP || tmpdir(), "redline");
 export const stateDir = join(redlineDir, "state");
 export const inputDir = join(redlineDir, "input");
+export const homeDir = join(redlineDir, "home");
 
 const userSchema = Schema.NullOr(Schema.Struct({ login: Schema.String, type: Schema.String }));
 
