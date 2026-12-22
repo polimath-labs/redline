@@ -27,9 +27,12 @@ runs:
     - name: Version
       id: version
       shell: bash
+      env:
+        # GitHub leaves GITHUB_ACTION_REF empty inside composite actions.
+        ACTION_REF: ${{ github.action_ref }}
       run: |
         set -euo pipefail
-        if [[ "${GITHUB_ACTION_REF:-}" == "edge" ]]; then
+        if [[ "$ACTION_REF" == "edge" ]]; then
           echo "tag=edge" >> "$GITHUB_OUTPUT"
         else
           version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
