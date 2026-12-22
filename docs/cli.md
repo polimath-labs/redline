@@ -27,6 +27,7 @@ node dist/redline.mjs <resolve|collect|setup|review|publish>
 | `REDLINE_DIR` | all | `$RUNNER_TEMP/redline`, or OS temp | Root folder holding `state/`, `input/`, and `home/`. |
 | `GITHUB_REPOSITORY` | `resolve`, `collect` | required in CI | Target `owner/repo`. |
 | `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH` | `resolve` | required in CI | GitHub Actions event name and payload file. |
+| `GITHUB_RUN_ATTEMPT` | `resolve` | set by GitHub Actions | On the first attempt, `resolve` reads the pull request from the event. A re-run asks the GitHub API. |
 | `GH_TOKEN` | `resolve`, `collect`, `publish` | required in CI | Token for `gh api`, unset during `setup` and `review`. |
 | `MAX_FINDINGS` | `collect` | `10` | Maximum new findings allowed in one review. |
 | `FAIL_ON` | `collect` | `high` | Merge risk threshold: `high`, `medium`, or `never`. |
