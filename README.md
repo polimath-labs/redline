@@ -159,8 +159,7 @@ Commands need the `issue_comment` trigger. [Comment commands](docs/comment-comma
 - Each finding is an inline comment thread. Later reviews recheck the unresolved ones, and resolve a thread once its finding is fixed. Resolve a thread yourself to dismiss a finding.
 - Unresolved findings count toward the merge risk, and so do pull request comments.
 - Drafts wait until they're marked ready.
-- Pull requests over 200 files or 300,000 characters of diff are too large to review. Split them up.
-- Lockfiles are left out of the diff.
+- On a very large pull request, the review covers the riskiest code first and lists what it didn't read.
 
 ## Callouts 
 

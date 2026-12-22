@@ -4,8 +4,6 @@ import { Schema } from "effect";
 import { api, command, commentSchema, ghApi, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
 import { marker, readJson, runSchema, triggerSchema } from "./schema";
 
-const lockfiles = [":(exclude)bun.lock", ":(exclude)package-lock.json", ":(exclude)yarn.lock", ":(exclude)pnpm-lock.yaml"];
-
 function git(args: string[]) {
   return command("git", ["-c", "core.quotePath=false", ...args]);
 }
@@ -233,7 +231,7 @@ main(async () => {
   const lastPatch = /<!-- redline:patch ([a-f0-9]{40}) -->/.exec(last?.body ?? "")?.[1];
   const mergeBase = git(["merge-base", run.base, run.head]).trim();
   const diffWith = (start: string, ...flags: string[]) =>
-    git(["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...flags, start, run.head, "--", ".", ...lockfiles]);
+    git(["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...flags, start, run.head]);
   const prDiff = diffWith(mergeBase);
   const currentPatch = patchId(prDiff);
   const plan = (): { mode: "full" | "incremental" | "revisit" | "skip"; reason: string } => {
@@ -270,9 +268,6 @@ main(async () => {
   const from = mode === "incremental" && since ? since : mergeBase;
   const files = git(["diff", "--name-only", "-z", "--find-renames", from, run.head]).split("\0").filter(Boolean);
   const diff = from === mergeBase ? prDiff : diffWith(from);
-  if (files.length > 200 || diff.length > 300_000) {
-    throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
-  }
   const relevant = (item: typeof commentSchema.Type) => Boolean(item.body) && item.user?.type === "User";
   const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
     kind,
