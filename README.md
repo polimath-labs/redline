@@ -13,7 +13,7 @@
 
 ---
 
-Redline runs an AI review agent on your CI runners. We collect no data. Your code goes to the model provider you pick and nowhere else.
+Redline runs an AI review agent on your CI runners. We collect no data. Your code only goes to the AI model provider you pick.
 
 Each review posts one comment on the pull request with:
 
@@ -25,7 +25,7 @@ A clean pull request gets "Good to merge" and no findings.
 
 ## Setup
 
-1. Add your provider's key as a repository secret under Settings > Secrets and variables > Actions. The default model, `opencode-go/glm-5.3-flash`, uses `OPENCODE_API_KEY`. Other providers are in [Models and keys](docs/models.md).
+1. Pick a model and add its provider's key as a repository secret under Settings > Secrets and variables > Actions. The workflow below uses `opencode-go/deepseek-v4.1-flash`, which needs `OPENCODE_API_KEY`. Other providers are in [Models and keys](docs/models.md).
 2. Add the workflow below in `.github/workflows/redline.yml`:
 
 ```yaml
@@ -50,6 +50,8 @@ jobs:
       - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          model: opencode-go/deepseek-v4.1-flash
 ```
 
 You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: read` to check out the code.
@@ -72,7 +74,7 @@ If your repository has an `AGENTS.md` at its root, or a `CLAUDE.md` if there's n
 
 ### Models and keys
 
-The default model is `opencode-go/glm-5.3-flash`. To use another, set `model` and pass that provider's key:
+Redline has no default model. Set `model` in `provider/model` format and pass that provider's key:
 
 ```yaml
       - uses: polimath-labs/redline@latest
@@ -111,7 +113,7 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 
 | Input           | Default                     | Description                                                                                        |
 | --------------- | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| `model`         | `opencode-go/glm-5.3-flash` | Model in `provider/model` format.                                                                  |
+| `model`         | required                    | Model in `provider/model` format.                                                                  |
 | `max_findings`  | `10`                        | The most findings one review can post.                                                             |
 | `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.                             |
 | `setup`         | empty                       | Shell command that installs dependencies before the review, such as `bun install`.                 |
