@@ -63,7 +63,7 @@ To point Redline at vLLM, Ollama, LiteLLM, or an internal proxy, set `model` to 
 
 ### Switch models with a repository variable
 
-Copy [`templates/redline.yml`](../templates/redline.yml), which reads `model` from `${{ vars.REDLINE_MODEL }}`. Set `REDLINE_MODEL` under Settings > Secrets and variables > Actions > Variables, in the same `provider/model` format. When `REDLINE_MODEL` is empty, the review fails.
+Copy [`examples/basic.yml`](../examples/basic.yml), which reads `model` from `${{ vars.REDLINE_MODEL }}`. Set `REDLINE_MODEL` under Settings > Secrets and variables > Actions > Variables, in the same `provider/model` format. When `REDLINE_MODEL` is empty, the review fails.
 
 You can then switch between models from one provider without editing the workflow. To switch providers, add the new provider's key as a repository secret and pass it in `env`:
 
