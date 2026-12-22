@@ -117,7 +117,7 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
 
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
-  // Raise merge risk to the required minimum instead of rejecting the whole submission.
+  // Raise merge risk instead of failing the submission.
   const fixed = new Set(report.previous.filter((entry) => entry.status === "fixed").map((entry) => entry.id));
   const open = [...report.findings, ...context.previous.filter((finding) => !fixed.has(finding.id))];
   const has = (severity: "high" | "medium") => open.some((finding) => finding.severity === severity);

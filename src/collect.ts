@@ -10,7 +10,7 @@ function git(args: string[]) {
   return command("git", ["-c", "core.quotePath=false", ...args]);
 }
 
-// Redline's own inline review threads carry both open findings to recheck and closed findings not to reopen.
+// Closed threads keep Redline from reopening dismissed findings.
 const threadSchema = Schema.Struct({
   id: Schema.String,
   isResolved: Schema.Boolean,

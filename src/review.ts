@@ -25,18 +25,6 @@ function readAttachment(filename: string, heading: string): string {
   return `## ${heading} (${filename})\n\n${readFileSync(path, "utf8").trim()}`;
 }
 
-// Keeps the tool list fixed across steps (avoiding prompt-cache busts and prefix-check errors)
-// while blocking further investigation once the submit-only window begins.
-function gateTool<T extends { execute?: (...args: never[]) => unknown }>(base: T, isSubmitOnly: () => boolean): T {
-  const run = base.execute;
-  if (!run) return base;
-  const execute = (...args: Parameters<typeof run>) => {
-    if (isSubmitOnly()) return "Time limit reached. Stop investigating and call submit_review now.";
-    return run(...args);
-  };
-  return { ...base, execute } as T;
-}
-
 export async function review(): Promise<void> {
   await main(async () => {
     const context = readJson(join(stateDir, "context.json"), contextSchema);
@@ -58,22 +46,19 @@ export async function review(): Promise<void> {
       .filter(Boolean)
       .join("\n\n");
 
-    let wrapUpSent = false;
-    let submitSent = false;
-    let submitOnly = false;
-    const isSubmitOnly = () => submitOnly;
-
     // The model only sees shell when the sandbox started.
     const tools = {
-      read: gateTool(read, isSubmitOnly),
-      glob: gateTool(glob, isSubmitOnly),
-      grep: gateTool(grep, isSubmitOnly),
+      read,
+      glob,
+      grep,
       submit_review: submitReview(context, reviewPath),
-      ...(container ? { shell: gateTool(shell(container), isSubmitOnly) } : {}),
+      ...(container ? { shell: shell(container) } : {}),
     };
 
     const initialMessages: ModelMessage[] = [{ role: "user", content: userPrompt }];
     let lastStepMessages: ModelMessage[] = initialMessages;
+    let wrapUpSent = false;
+    let submitSent = false;
     const abortSignal = AbortSignal.timeout(hardLimitMinutes * 60_000);
 
     try {
@@ -91,7 +76,6 @@ export async function review(): Promise<void> {
           if (minutes >= submitMinutes && !submitSent) {
             submitSent = true;
             wrapUpSent = true;
-            submitOnly = true;
             lastStepMessages = [
               ...messages,
               {
@@ -122,7 +106,6 @@ export async function review(): Promise<void> {
       let outputTokens = first.totalUsage.outputTokens ?? 0;
 
       if (!existsSync(reviewPath) && !abortSignal.aborted) {
-        submitOnly = true;
         log("Agent stopped without calling submit_review. Sending one final submission reminder.");
         const recovery = await generateText({
           model,

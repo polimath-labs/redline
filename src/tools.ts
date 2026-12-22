@@ -11,7 +11,7 @@ const MAX_BYTES = 32_768;
 const MAX_RESULTS = 200;
 const repoRoot: string = process.cwd();
 
-// Prefer PCRE so patterns like \d+ work as expected, falling back to ERE if git lacks libpcre.
+// Use PCRE when git supports it so patterns like \d+ match.
 const grepRegexFlag: "-P" | "-E" =
   spawnSync("git", ["grep", "-P", "-q", "-e", "\\d", "--", ":(exclude)*"], { cwd: repoRoot, stdio: "ignore" }).status === 1 ? "-P" : "-E";
 

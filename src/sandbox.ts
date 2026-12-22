@@ -14,7 +14,6 @@ const SETUP_TIMEOUT_MS = 600_000;
 const SANDBOX_HOME = "/home/redline";
 const SANDBOX_PATH_PREFIX = `${SANDBOX_HOME}/.local/bin:${SANDBOX_HOME}/.bun/bin:${SANDBOX_HOME}/.cargo/bin:${SANDBOX_HOME}/bin`;
 
-// Uses bash with pipefail when the image ships it, and falls back to POSIX sh otherwise.
 const SETUP_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; if command -v bash >/dev/null 2>&1; then exec bash -eo pipefail -c -- "$1"; else exec sh -e -c -- "$1"; fi`;
 const SHELL_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; exec sh -c -- "$1"`;
 
@@ -30,7 +29,7 @@ function sliceUtf8End(buf: Buffer, maxBytes: number): string {
   return buf.subarray(start).toString("utf8");
 }
 
-// Keeps both head and tail so compiler and test errors at the end of output survive truncation.
+// Keep the tail too so errors at the end survive truncation.
 function truncate(text: string): string {
   const buf = Buffer.from(text, "utf8");
   if (buf.byteLength <= MAX_OUTPUT_BYTES) return text;
@@ -54,8 +53,7 @@ export function resolveSandboxImage(image?: string, hasSetup = false): string {
   return hasSetup ? DEFAULT_SANDBOX_IMAGE : "";
 }
 
-// Runs setup inside the sandbox image with network access before the offline review starts.
-// Writes stay inside /repo, /home/redline, and /tmp so review sees the exact same environment.
+// Run setup in the same image so review sees the installed tools and deps.
 export function runSetup(image: string, command: string, repoRoot: string, sandboxHomeDir: string): void {
   if (!hasDocker()) throw new Error("Docker is unavailable on this runner. Setup requires Docker.");
   mkdirSync(sandboxHomeDir, { recursive: true });

@@ -90,7 +90,7 @@ jobs:
           previous="${latest:+v$latest}"
           latest="${latest:-0.0.0}"
           highest=$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)
-          # Ship package.json as-is if already bumped above the latest tag (including major releases); otherwise bump from the tag.
+          # Ship package.json as-is when already ahead of the latest tag.
           if [[ "$highest" == "$latest" ]]; then
             IFS=. read -r major minor patch <<< "$latest"
             case "$BUMP" in
