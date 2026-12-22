@@ -72,7 +72,7 @@ Put the rules you want enforced in `.github/redline/instructions.md`:
 
 Redline reads this file from the base branch, so a pull request can't rewrite the rules it's reviewed against. Redline ignores symlinks.
 
-If your repository has an `AGENTS.md` at its root, or a `CLAUDE.md` if there's no `AGENTS.md`, Redline also reads it from the base branch. The agent uses it to learn how your project works. If a pull request changes it, the reviewer reads that change as code under review, never as instructions.
+The agent explores the rest of your repository itself, and can open files like `AGENTS.md` when it needs them. It treats them as context, never as rules to enforce.
 
 ### Models and keys
 

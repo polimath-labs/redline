@@ -326,12 +326,6 @@ main(async () => {
   const instructions = fromBase(run.base, ".github/redline/instructions.md");
   if (instructions) writeFileSync(join(inputDir, "instructions.md"), instructions);
   else log("No .github/redline/instructions.md on the base branch. Using the default review.");
-  // Read from the base branch so a pull request cannot change the project guide it is reviewed against.
-  const guide = ["AGENTS.md", "CLAUDE.md"].map((name) => ({ name, text: fromBase(run.base, name) })).find((file) => file.text);
-  if (guide?.text) {
-    writeFileSync(join(inputDir, "project.md"), guide.text);
-    log(`Using ${guide.name} from the base branch as project context.`);
-  }
   output("review", "true");
   log(
     `Prepared ${mode} review of PR #${run.pr} at ${run.head}. ${reason} ${files.length} changed files, ${previous.length} open findings, ${threads.closed.length} closed findings, ${conversation.length} discussion entries.`,

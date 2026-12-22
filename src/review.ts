@@ -39,7 +39,6 @@ export async function review(): Promise<void> {
 
     const userPrompt = [
       `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
-      readAttachment("project.md", "Project context from base branch"),
       readAttachment("instructions.md", "Team review rules from base branch"),
       readAttachment("request.md", "Maintainer review request"),
     ]

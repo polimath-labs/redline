@@ -40,7 +40,6 @@ $RUNNER_TEMP/redline/        REDLINE_DIR
     ├── pr.json
     ├── diff.patch
     ├── pr.patch
-    ├── project.md
     ├── instructions.md
     └── request.md
 
@@ -57,7 +56,7 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 
 ## Security boundaries
 
-- Rules, `AGENTS.md` and `CLAUDE.md` come from the base branch, never from the PR head.
+- Rules come from the base branch, never from the PR head.
 - The workflow file comes from the PR. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
 - Untrusted PR text never enters a shell command or step output. Redline passes it through files or data-only environment variables.
 - `setup` runs inside the sandbox container with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
