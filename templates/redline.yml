@@ -28,5 +28,5 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          # Set this repository variable first, such as opencode-go/deepseek-v4.1-flash.
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
           model: ${{ vars.REDLINE_MODEL }}

@@ -25,8 +25,9 @@ A clean pull request gets "Good to merge" and no findings.
 
 ## Setup
 
-1. Pick a model and add its provider's key as a repository secret under Settings > Secrets and variables > Actions. The workflow below uses `opencode-go/deepseek-v4.1-flash`, which needs `OPENCODE_API_KEY`. Other providers are in [Models and keys](docs/models.md).
-2. Add the workflow below in `.github/workflows/redline.yml`:
+1. Add your provider's key as a repository secret under Settings > Secrets and variables > Actions. Supported providers are in [Models and keys](docs/models.md).
+2. On the Variables tab of the same page, set `REDLINE_MODEL` to your model, such as `opencode-go/deepseek-v4.1-flash`.
+3. Add the workflow below in `.github/workflows/redline.yml`:
 
 ```yaml
 name: redline
@@ -51,7 +52,8 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          model: opencode-go/deepseek-v4.1-flash
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
 ```
 
 You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: read` to check out the code.
