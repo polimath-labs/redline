@@ -8,9 +8,12 @@ import { runInSandbox } from "./sandbox";
 import { type contextSchema, errorMessage, reviewSchema, validateReview } from "./schema";
 
 const MAX_BYTES = 32_768;
-const MAX_READ_LINES = 400;
 const MAX_RESULTS = 200;
 const repoRoot: string = process.cwd();
+
+// Prefer PCRE so patterns like \d+ work as expected, falling back to ERE if git lacks libpcre.
+const grepRegexFlag: "-P" | "-E" =
+  spawnSync("git", ["grep", "-P", "-q", "-e", "\\d", "--", ":(exclude)*"], { cwd: repoRoot, stdio: "ignore" }).status === 1 ? "-P" : "-E";
 
 function inside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
@@ -26,18 +29,30 @@ function resolveFile(root: string, inputPath: string): string {
 }
 
 // Review inputs live outside the repo checkout and are addressed under /review/... (or review/...).
-function resolveReadableFile(inputPath: string): string {
-  if (inputPath.startsWith("/review/")) return resolveFile(inputDir, inputPath.slice("/review/".length));
-  if (inputPath.startsWith("review/")) return resolveFile(inputDir, inputPath.slice("review/".length));
-  if (inputPath.startsWith("/repo/")) return resolveFile(repoRoot, inputPath.slice("/repo/".length));
-  return resolveFile(repoRoot, inputPath);
+function resolveReadablePath(inputPath?: string): { root: string; prefix: string; target: string } {
+  if (!inputPath || inputPath === "/repo" || inputPath === "/repo/") {
+    return { root: repoRoot, prefix: "", target: resolveFile(repoRoot, ".") };
+  }
+  if (inputPath === "/review" || inputPath === "/review/" || inputPath === "review" || inputPath === "review/") {
+    return { root: inputDir, prefix: "/review/", target: resolveFile(inputDir, ".") };
+  }
+  if (inputPath.startsWith("/review/")) {
+    return { root: inputDir, prefix: "/review/", target: resolveFile(inputDir, inputPath.slice("/review/".length)) };
+  }
+  if (inputPath.startsWith("review/")) {
+    return { root: inputDir, prefix: "/review/", target: resolveFile(inputDir, inputPath.slice("review/".length)) };
+  }
+  if (inputPath.startsWith("/repo/")) {
+    return { root: repoRoot, prefix: "", target: resolveFile(repoRoot, inputPath.slice("/repo/".length)) };
+  }
+  return { root: repoRoot, prefix: "", target: resolveFile(repoRoot, inputPath) };
 }
 
 // Keeps whole lines within MAX_BYTES, and always at least one line.
 function fitLines(lines: string[]): string[] {
   let bytes = 0;
   for (const [index, line] of lines.entries()) {
-    bytes += line.length + 1;
+    bytes += Buffer.byteLength(line, "utf8") + 1;
     if (bytes > MAX_BYTES) return lines.slice(0, Math.max(index, 1));
   }
   return lines;
@@ -45,7 +60,7 @@ function fitLines(lines: string[]): string[] {
 
 export const read = tool({
   description:
-    "Read a file from the repository or from /review/ (review inputs like /review/pr.json and /review/diff.patch) with 1-based line numbers. Use offset and limit for large files.",
+    "Read a file from the repository or /review/ (such as /review/pr.json and /review/diff.patch) with 1-based line numbers. On patch files, shown numbers are patch lines, not target file lines. Output caps at 32 KiB; use offset and limit for large files.",
   inputSchema: Schema.toStandardJSONSchemaV1(
     Schema.toStandardSchemaV1(
       Schema.Struct({
@@ -55,17 +70,16 @@ export const read = tool({
       }),
     ),
   ),
-  execute: async ({ path: inputPath, offset = 1, limit = MAX_READ_LINES }) => {
+  execute: async ({ path: inputPath, offset = 1, limit }) => {
     try {
-      const target = resolveReadableFile(inputPath);
+      const { target } = resolveReadablePath(inputPath);
       const stat = statSync(target);
       if (!stat.isFile()) return `Not a file: ${inputPath}`;
       const buf = readFileSync(target);
       if (buf.subarray(0, 8000).includes(0)) return `Binary file (${stat.size} bytes): ${inputPath}`;
       const lines = buf.toString("utf8").split("\n");
-      const shown = fitLines(
-        lines.slice(offset - 1, offset - 1 + Math.min(limit, MAX_READ_LINES)).map((line, index) => `${offset + index} | ${line}`),
-      );
+      const slice = limit ? lines.slice(offset - 1, offset - 1 + limit) : lines.slice(offset - 1);
+      const shown = fitLines(slice.map((line, index) => `${offset + index} | ${line}`));
       const end = offset + shown.length - 1;
       const more = end < lines.length ? `; use offset=${end + 1} for more` : "";
       return `${inputPath} (lines ${offset}-${end} of ${lines.length}${more})\n${shown.join("\n")}`;
@@ -76,7 +90,7 @@ export const read = tool({
 });
 
 export const glob = tool({
-  description: "List repository files matching a glob pattern such as **/*.ts or src/**.",
+  description: "List files matching a glob pattern such as **/*.ts or src/**. Accepts repository paths, /repo/..., or /review/....",
   inputSchema: Schema.toStandardJSONSchemaV1(
     Schema.toStandardSchemaV1(
       Schema.Struct({
@@ -87,15 +101,15 @@ export const glob = tool({
   ),
   execute: async ({ pattern, path: subPath }) => {
     try {
-      const base = subPath ? resolveFile(repoRoot, subPath) : repoRoot;
+      const { root, prefix, target: base } = resolveReadablePath(subPath);
       if (!statSync(base).isDirectory()) return `Not a directory: ${subPath}`;
-      const realRoot = realpathSync(repoRoot);
+      const realRoot = realpathSync(root);
       const files = globSync(pattern, { cwd: base, exclude: (name) => name === ".git" || name === "node_modules" })
         .map((entry) => join(base, entry))
         .filter((full) => existsSync(full) && statSync(full).isFile())
         .map((full) => realpathSync(full))
         .filter((real) => inside(realRoot, real))
-        .map((real) => relative(realRoot, real).split(sep).join("/"))
+        .map((real) => prefix + relative(realRoot, real).split(sep).join("/"))
         .sort();
       if (files.length === 0) return "No matching files.";
       const suffix = files.length > MAX_RESULTS ? `\n(showing ${MAX_RESULTS} of ${files.length} files)` : "";
@@ -107,7 +121,8 @@ export const glob = tool({
 });
 
 export const grep = tool({
-  description: "Search repository files with a regular expression. Returns path:line:text matches.",
+  description:
+    "Search files with a regular expression (PCRE when supported, such as \\d+ or \\bword\\b). Returns path:line:text matches. Accepts repository paths, /repo/..., or /review/....",
   inputSchema: Schema.toStandardJSONSchemaV1(
     Schema.toStandardSchemaV1(
       Schema.Struct({
@@ -119,13 +134,20 @@ export const grep = tool({
   ),
   execute: async ({ pattern, path: subPath, ignoreCase }) => {
     try {
-      const scope = subPath ? relative(repoRoot, resolveFile(repoRoot, subPath)) || "." : ".";
-      const args = ["grep", "-n", "-I", "-E", "--untracked", ...(ignoreCase ? ["-i"] : []), "-e", pattern, "--", scope];
-      const result = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, timeout: 30_000 });
+      const { root, prefix, target } = resolveReadablePath(subPath);
+      const scope = relative(realpathSync(root), target) || ".";
+      const args =
+        root === inputDir
+          ? ["grep", "--no-index", "-n", "-I", grepRegexFlag, ...(ignoreCase ? ["-i"] : []), "-e", pattern, "--", scope]
+          : ["grep", "-n", "-I", grepRegexFlag, "--untracked", ...(ignoreCase ? ["-i"] : []), "-e", pattern, "--", scope];
+      const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, timeout: 30_000 });
       // git grep exits 1 when nothing matches.
       if (result.status === 1) return "No matches.";
       if (result.status !== 0) return `Grep failed: ${result.error?.message ?? result.stderr.trim()}`;
-      const lines = result.stdout.split("\n").filter(Boolean);
+      const lines = result.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => (prefix ? `${prefix}${line}` : line));
       const shown = fitLines(lines.slice(0, MAX_RESULTS));
       const suffix = shown.length < lines.length ? `\n(showing ${shown.length} of ${lines.length} matches)` : "";
       return shown.join("\n") + suffix;
@@ -146,7 +168,7 @@ export function submitReview(context: typeof contextSchema.Type, outputPath: str
         writeFileSync(outputPath, JSON.stringify(validateReview(input, context), null, 2));
         return "Review submitted. End the session now.";
       } catch (error) {
-        return `Review not submitted: ${errorMessage(error)}`;
+        return `Review not submitted:\n${errorMessage(error)}`;
       }
     },
   });
@@ -155,7 +177,7 @@ export function submitReview(context: typeof contextSchema.Type, outputPath: str
 export function shell(container: string) {
   return tool({
     description:
-      "Run a shell command inside a networkless read-only container. The repository is mounted read-only at /repo (working directory), setup tools sit read-only at /home/redline, review inputs sit at /review, and /tmp is writable scratch space. Use this for git log, git blame, or offline typecheck, lint, test, and build checks.",
+      "Run a shell command inside a networkless read-only container. The repository is mounted read-only at /repo (working directory), setup tools sit read-only at /home/redline, review inputs sit at /review, and /tmp is writable scratch space. Timeout defaults to 120s (max 120s), and output keeps head and tail up to 32 KiB. Use this for git log, git blame, or offline typecheck, lint, test, and build checks.",
     inputSchema: Schema.toStandardJSONSchemaV1(
       Schema.toStandardSchemaV1(
         Schema.Struct({

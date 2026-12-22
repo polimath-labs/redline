@@ -6,6 +6,9 @@ import { errorMessage } from "./schema";
 export const DEFAULT_SANDBOX_IMAGE = "ghcr.io/polimath-labs/redline-sandbox";
 
 const MAX_OUTPUT_BYTES = 32_768;
+const HEAD_OUTPUT_BYTES = 12_288;
+const TAIL_OUTPUT_BYTES = 18_432;
+const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 120;
 const SETUP_TIMEOUT_MS = 600_000;
 const SANDBOX_HOME = "/home/redline";
@@ -15,10 +18,24 @@ const SANDBOX_PATH_PREFIX = `${SANDBOX_HOME}/.local/bin:${SANDBOX_HOME}/.bun/bin
 const SETUP_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; if command -v bash >/dev/null 2>&1; then exec bash -eo pipefail -c -- "$1"; else exec sh -e -c -- "$1"; fi`;
 const SHELL_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; exec sh -c -- "$1"`;
 
+function sliceUtf8Start(buf: Buffer, maxBytes: number): string {
+  let end = Math.min(maxBytes, buf.byteLength);
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function sliceUtf8End(buf: Buffer, maxBytes: number): string {
+  let start = Math.max(0, buf.byteLength - maxBytes);
+  while (start < buf.byteLength && (buf[start]! & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
+// Keeps both head and tail so compiler and test errors at the end of output survive truncation.
 function truncate(text: string): string {
   const buf = Buffer.from(text, "utf8");
   if (buf.byteLength <= MAX_OUTPUT_BYTES) return text;
-  return `${buf.subarray(0, MAX_OUTPUT_BYTES).toString("utf8")}\n(output truncated at ${MAX_OUTPUT_BYTES} bytes)`;
+  const omitted = buf.byteLength - HEAD_OUTPUT_BYTES - TAIL_OUTPUT_BYTES;
+  return `${sliceUtf8Start(buf, HEAD_OUTPUT_BYTES)}\n... (truncated ${omitted} bytes) ...\n${sliceUtf8End(buf, TAIL_OUTPUT_BYTES)}`;
 }
 
 function dockerUserArgs(): string[] {
@@ -168,7 +185,7 @@ export function startSandbox(image: string, repoRoot: string, inputDir: string, 
   }
 }
 
-export function runInSandbox(container: string, command: string, timeoutSeconds: number = 30): string {
+export function runInSandbox(container: string, command: string, timeoutSeconds: number = DEFAULT_TIMEOUT_SECONDS): string {
   const result = spawnSync("docker", ["exec", container, "sh", "-c", SHELL_WRAPPER, "_", command], {
     encoding: "utf8",
     timeout: Math.min(Math.max(timeoutSeconds, 1), MAX_TIMEOUT_SECONDS) * 1000,

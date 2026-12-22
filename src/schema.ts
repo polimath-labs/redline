@@ -80,31 +80,55 @@ export function readJson<A>(path: string, schema: Schema.ConstraintDecoder<A>) {
   return Schema.decodeUnknownSync(schema)(data);
 }
 
+function nearestLines(lines: readonly number[], target: number): number[] {
+  return [...lines].toSorted((a, b) => Math.abs(a - target) - Math.abs(b - target)).slice(0, 4).toSorted((a, b) => a - b);
+}
+
 export function validateReview(input: unknown, context: typeof contextSchema.Type) {
   const report = Schema.decodeUnknownSync(reviewSchema, { onExcessProperty: "error" })(input);
-  if (report.findings.length > context.maxFindings) throw new Error(`At most ${context.maxFindings} findings. Keep the strongest.`);
-  const unknown = report.previous.find((entry) => !context.previous.some((finding) => finding.id === entry.id));
-  if (unknown) throw new Error(`Unknown previous finding ${unknown.id}. Use the ids in previousFindings.`);
-  // An earlier finding without a status stays open. Absence from the diff is not a fix.
+  const errors: string[] = [];
+
+  if (report.findings.length > context.maxFindings) {
+    errors.push(`At most ${context.maxFindings} findings (got ${report.findings.length}). Keep the strongest.`);
+  }
+  const validIds = new Set(context.previous.map((finding) => finding.id));
+  const unknownIds = report.previous.filter((entry) => !validIds.has(entry.id)).map((entry) => entry.id);
+  if (unknownIds.length > 0) {
+    const allowed = context.previous.length > 0 ? ` Valid ids: ${context.previous.map((f) => f.id).join(", ")}.` : " There are no open previous findings.";
+    errors.push(`Unknown previous finding id(s): ${unknownIds.join(", ")}.${allowed}`);
+  }
+  if (report.status === "incomplete" && report.gaps.length === 0) {
+    errors.push("An incomplete review must list the changed code it didn't read in gaps.");
+  }
+
+  const seen = new Set<string>();
+  for (const finding of report.findings) {
+    const valid = context.addedLines[finding.path];
+    if (!valid?.includes(finding.line)) {
+      const hint = valid && valid.length > 0 ? ` (nearest added lines: ${nearestLines(valid, finding.line).join(", ")})` : " (file has no added lines in this PR)";
+      errors.push(`Finding must target an added line: ${finding.path}:${finding.line}${hint}`);
+    }
+    const earlier = context.previous.find((item) => item.path === finding.path && item.title.toLowerCase() === finding.title.toLowerCase());
+    if (earlier) errors.push(`Finding ${earlier.id} already reports "${finding.title}" in ${finding.path}. Give its status in previous instead.`);
+    const key = `${finding.path}:${finding.line}:${finding.title.toLowerCase()}`;
+    if (seen.has(key)) errors.push(`Duplicate finding: ${key}`);
+    seen.add(key);
+  }
+
+  if (errors.length > 0) throw new Error(errors.join("\n"));
+
+  // Raise merge risk to the required minimum instead of rejecting the whole submission.
   const fixed = new Set(report.previous.filter((entry) => entry.status === "fixed").map((entry) => entry.id));
   const open = [...report.findings, ...context.previous.filter((finding) => !fixed.has(finding.id))];
   const has = (severity: "high" | "medium") => open.some((finding) => finding.severity === severity);
-  if (report.status === "incomplete" && report.gaps.length === 0) throw new Error("An incomplete review must list the changed code it didn't read in gaps.");
-  if (has("high") && report.mergeRisk.level !== "high") throw new Error("A high-severity finding requires high merge risk.");
-  if (report.mergeRisk.level === "low" && (report.status === "incomplete" || has("medium"))) {
-    throw new Error("Incomplete coverage or medium-severity findings require at least medium merge risk.");
-  }
-  const seen = new Set<string>();
-  for (const finding of report.findings) {
-    if (!context.addedLines[finding.path]?.includes(finding.line)) {
-      throw new Error(`Finding must target an added line: ${finding.path}:${finding.line}`);
-    }
-    const earlier = context.previous.find((item) => item.path === finding.path && item.title.toLowerCase() === finding.title.toLowerCase());
-    if (earlier) throw new Error(`Finding ${earlier.id} already reports this. Give its status in previous instead.`);
-    const key = `${finding.path}:${finding.line}:${finding.title.toLowerCase()}`;
-    if (seen.has(key)) throw new Error(`Duplicate finding: ${key}`);
-    seen.add(key);
-  }
+  let level = report.mergeRisk.level;
+  if (has("high")) level = "high";
+  else if (level === "low" && (report.status === "incomplete" || has("medium"))) level = "medium";
+
   const priority = { high: 0, medium: 1, low: 2 };
-  return { ...report, findings: report.findings.toSorted((a, b) => priority[a.severity] - priority[b.severity]) };
+  return {
+    ...report,
+    mergeRisk: { ...report.mergeRisk, level },
+    findings: report.findings.toSorted((a, b) => priority[a.severity] - priority[b.severity]),
+  };
 }

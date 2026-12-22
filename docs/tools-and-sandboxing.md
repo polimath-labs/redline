@@ -78,7 +78,7 @@ Docker container             --network=none, --read-only, runner uid:gid
 
 - `--network=none` blocks all inbound and outbound network traffic. Loopback (`localhost`) still works inside the container.
 - `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, and `--user` set to the runner's `uid:gid` lock down the container.
-- Docker limits the container to 2 GiB RAM, 2 CPUs, and 256 PIDs. Commands time out after 30s by default, cap at 120s, and truncate output at 32 KiB.
+- Docker limits the container to 2 GiB RAM, 2 CPUs, and 256 PIDs. Commands default to a 120s timeout (120s max), and output keeps head and tail up to 32 KiB.
 - Redline sets `HOME=/home/redline`, `TMPDIR=/tmp`, `CARGO_HOME=/home/redline/.cargo`, `XDG_CACHE_HOME=/tmp/.cache`, `XDG_CONFIG_HOME=/tmp/.config`, and `PYTHONDONTWRITEBYTECODE=1`.
 - Private state files in `$RUNNER_TEMP/redline/state/` never enter the container. No tokens or API keys enter its environment.
 
