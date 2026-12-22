@@ -17,6 +17,8 @@ The reviewer works through these tools:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
           setup: npm ci --ignore-scripts
 ```
 
@@ -37,6 +39,8 @@ Bun:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
           setup: bun install --frozen-lockfile --ignore-scripts
           sandbox_image: oven/bun:1
 ```
@@ -49,6 +53,8 @@ Python with `uv`:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
           setup: uv sync --frozen --no-install-project
           sandbox_image: python:3.13-slim
 ```
@@ -62,6 +68,8 @@ The `bash` tool is off by default. To enable it, set `sandbox_image` to a Docker
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
           sandbox_image: node:24-bookworm
 ```
 

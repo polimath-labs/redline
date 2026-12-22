@@ -55,6 +55,9 @@ jobs:
       - uses: polimath-labs/redline@latest
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
+          model: ${{ vars.REDLINE_MODEL }}
 ```
 
 Three things change from the starter workflow:

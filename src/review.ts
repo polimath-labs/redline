@@ -31,7 +31,8 @@ export async function review(): Promise<void> {
     const context = readJson(join(stateDir, "context.json"), contextSchema);
     const reviewPath = join(stateDir, "review.json");
     rmSync(reviewPath, { force: true });
-    const modelSpec = process.env.MODEL || "opencode-go/glm-5.3-flash";
+    const modelSpec = process.env.MODEL;
+    if (!modelSpec) throw new Error("No model set. Set the model input in provider/model format.");
     const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
     const start = Date.now();
     const container = startSandbox(process.env.SANDBOX_IMAGE?.trim() ?? "", process.cwd(), inputDir);

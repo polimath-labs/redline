@@ -68,5 +68,8 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 ## Release distribution
 
 - `dist/` is gitignored and never committed.
-- Pushing a bumped `package.json` version above the latest `v*.*.*` tag to the `main` branch triggers `.github/workflows/release.yml`. The workflow typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
+- A push to `main` that changes `src/`, `action.yml`, `package.json` or `bun.lock` triggers `.github/workflows/release.yml`. Docs changes alone don't release.
+- The workflow raises the patch version by one and commits it to `main` as `github-actions[bot]`. To release a minor or major version, set `version` in `package.json` above the latest release, and the workflow ships it as it is.
+- The workflow typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
+- GitHub writes the release notes from the titles of the pull requests merged since the last release.
 - `action.yml` downloads and sha256-verifies `redline.mjs`, caches it by version, and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.

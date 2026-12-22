@@ -29,6 +29,6 @@ node dist/redline.mjs <resolve|collect|review|publish>
 | `GH_TOKEN` | `resolve`, `collect`, `publish` | required in CI | Token for `gh api`, unset during `setup` and `review`. |
 | `MAX_FINDINGS` | `collect` | `10` | Maximum new findings allowed in one review. |
 | `FAIL_ON` | `collect` | `high` | Merge risk threshold: `high`, `medium`, or `never`. |
-| `MODEL` | `review` | `opencode-go/glm-5.3-flash` | Model in `provider/model` format. |
+| `MODEL` | `review` | required | Model in `provider/model` format. |
 | `SANDBOX_IMAGE` | `review` | empty | Docker image for the opt-in networkless read-only `bash` tool. |
 | Provider key, such as `OPENCODE_API_KEY` | `review` | required for chosen provider | Direct provider credential. See [models.md](models.md). |
