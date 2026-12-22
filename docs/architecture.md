@@ -39,8 +39,6 @@ $RUNNER_TEMP/redline/        REDLINE_DIR
 └── input/                   collect writes, agent tools read it at /review/
     ├── pr.json
     ├── diff.patch
-    ├── functions.patch
-    ├── related.md
     ├── pr.patch
     ├── project.md
     ├── instructions.md

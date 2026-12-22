@@ -10,20 +10,29 @@ function git(args: string[]) {
   return command("git", ["-c", "core.quotePath=false", ...args]);
 }
 
-// Redline's own inline comments, unresolved, are the findings still open from earlier reviews.
+// Redline's own inline review threads carry both open findings to recheck and closed findings not to reopen.
 const threadSchema = Schema.Struct({
   id: Schema.String,
   isResolved: Schema.Boolean,
   path: Schema.String,
   line: Schema.NullOr(Schema.Number),
   comments: Schema.Struct({
-    nodes: Schema.Array(Schema.Struct({ databaseId: Schema.Number, url: Schema.String, body: Schema.String, author: Schema.NullOr(Schema.Struct({ login: Schema.String })) })),
+    nodes: Schema.Array(
+      Schema.Struct({
+        databaseId: Schema.Number,
+        url: Schema.String,
+        body: Schema.String,
+        createdAt: Schema.String,
+        authorAssociation: Schema.String,
+        author: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+      }),
+    ),
   }),
 });
 const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { id isResolved path line comments(first: 1) { nodes { databaseId url body author { login } } } }
+    nodes { id isResolved path line comments(first: 100) { nodes { databaseId url body createdAt authorAssociation author { login } } } }
   } } }
 }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
@@ -93,19 +102,69 @@ function patchId(diff: string) {
   return command("git", ["patch-id", "--stable"], diff).trim().split(/\s+/)[0] ?? "";
 }
 
-function previousFindings(repository: string, pr: number) {
+type FindingThread = {
+  id: number;
+  thread: string;
+  severity: "high" | "medium" | "low";
+  title: string;
+  problem: string;
+  path: string;
+  line: number | null;
+  url: string;
+  replies: Array<{ author: string; association: string; at: string; body: string }>;
+};
+
+function reviewThreads(repository: string, pr: number) {
   const [owner, repo] = repository.split("/");
-  const lines = command("gh", ["api", "graphql", "--paginate", "--jq", ".data.repository.pullRequest.reviewThreads.nodes[]",
-    "-f", `query=${threadsQuery}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `pr=${pr}`]);
-  return lines.split("\n").filter(Boolean).flatMap((line) => {
+  const lines = command("gh", [
+    "api",
+    "graphql",
+    "--paginate",
+    "--jq",
+    ".data.repository.pullRequest.reviewThreads.nodes[]",
+    "-f",
+    `query=${threadsQuery}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `repo=${repo}`,
+    "-F",
+    `pr=${pr}`,
+  ]);
+  const open: FindingThread[] = [];
+  const closed: FindingThread[] = [];
+  const redlineCommentIds = new Set<number>();
+  const resolvedCommentIds = new Set<number>();
+
+  for (const line of lines.split("\n").filter(Boolean)) {
     const thread = Schema.decodeUnknownSync(threadSchema)(JSON.parse(line));
     const first = thread.comments.nodes[0];
     const bot = first?.author?.login === "github-actions" || first?.author?.login === "github-actions[bot]";
-    const match = !thread.isResolved && bot && first?.body.startsWith(marker) ? heading.exec(first.body) : null;
-    if (!first || !match?.[1] || !match[2]) return [];
-    const severity = match[1].toLowerCase() as "high" | "medium" | "low";
-    return [{ id: first.databaseId, thread: thread.id, severity, title: match[2], path: thread.path, line: thread.line, url: first.url }];
-  });
+    const match = bot && first?.body.startsWith(marker) ? heading.exec(first.body) : null;
+    if (first && match?.[1] && match[2]) {
+      for (const comment of thread.comments.nodes) redlineCommentIds.add(comment.databaseId);
+      const item: FindingThread = {
+        id: first.databaseId,
+        thread: thread.id,
+        severity: match[1].toLowerCase() as "high" | "medium" | "low",
+        title: match[2],
+        problem: first.body.slice(match.index + match[0].length).trim(),
+        path: thread.path,
+        line: thread.line,
+        url: first.url,
+        replies: thread.comments.nodes.slice(1).map((comment) => ({
+          author: comment.author?.login ?? "unknown",
+          association: comment.authorAssociation,
+          at: comment.createdAt,
+          body: comment.body,
+        })),
+      };
+      (thread.isResolved ? closed : open).push(item);
+    } else if (thread.isResolved) {
+      for (const comment of thread.comments.nodes) resolvedCommentIds.add(comment.databaseId);
+    }
+  }
+  return { open, closed, redlineCommentIds, resolvedCommentIds };
 }
 
 // A regular file from the base branch, so a pull request can't change the rules it's reviewed against.
@@ -149,21 +208,6 @@ function addedLines(diff: string) {
   return added;
 }
 
-function related(functions: string) {
-  const declaration = /^[ +-](?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|def|func|fn)\s+([A-Za-z_$][\w$]{2,})/gm;
-  const names = [...new Set([...functions.matchAll(declaration)].flatMap((match) => match[1] ?? []))];
-  const grep = (name: string) => {
-    try {
-      return git(["grep", "-n", "-w", "-I", "-e", name, "--", ".", ...lockfiles]).split("\n").filter(Boolean);
-    } catch {
-      return [];
-    }
-  };
-  return names
-    .map((name) => `## ${name}\n\n${grep(name).map((hit) => `- ${hit}`).join("\n")}`)
-    .join("\n\n");
-}
-
 main(() => {
   const trigger = readJson(join(stateDir, "trigger.json"), triggerSchema);
   const run = Schema.decodeUnknownSync(runSchema)({
@@ -177,14 +221,6 @@ main(() => {
   const endpoint = `repos/${run.repository}/pulls/${run.pr}`;
   const pull = api([endpoint], pullSchema);
   const reviews = pages(`${endpoint}/reviews?per_page=100`, commentSchema);
-  const relevant = (item: typeof commentSchema.Type) => Boolean(item.body) && (item.user?.type === "User" || Boolean(item.body?.startsWith(marker)));
-  const entry = (kind: string) => (item: typeof commentSchema.Type) =>
-    ({ kind, author: item.user?.login, at: item.created_at ?? item.submitted_at, path: item.path, line: item.line, body: item.body });
-  const conversation = [
-    ...pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("comment")),
-    ...reviews.filter(relevant).map(entry("review")),
-    ...pages(`${endpoint}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("inline")),
-  ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 
   // The checkpoint is the commit Redline's last posted review covered. Only the workflow's own reviews count.
   const last = reviews.findLast((review) => review.user?.login === "github-actions[bot]" && review.body?.startsWith(marker) && review.commit_id);
@@ -233,16 +269,31 @@ main(() => {
   if (files.length > 200 || diff.length > 300_000) {
     throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
   }
-  const functions = diffWith(from, "--function-context");
-  const previous = previousFindings(run.repository, run.pr);
+  const threads = reviewThreads(run.repository, run.pr);
+  const relevant = (item: typeof commentSchema.Type) =>
+    Boolean(item.body) && item.user?.type === "User" && !(item.id !== undefined && threads.redlineCommentIds.has(item.id));
+  const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
+    kind,
+    author: item.user?.login,
+    association: item.author_association,
+    at: item.created_at ?? item.submitted_at,
+    path: item.path,
+    line: item.line,
+    ...(item.id !== undefined && threads.resolvedCommentIds.has(item.id) ? { resolved: true } : {}),
+    body: item.body,
+  });
+  const conversation = [
+    ...pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("comment")),
+    ...reviews.filter(relevant).map(entry("review")),
+    ...pages(`${endpoint}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("inline")),
+  ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+  const previous = threads.open.map(({ id, thread, severity, title, path, line, url }) => ({ id, thread, severity, title, path, line, url }));
   const stack = stackContext(run.repository, run.pr, pull.head.ref, trigger.baseRef);
 
   rmSync(inputDir, { recursive: true, force: true });
   mkdirSync(inputDir, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   writeFileSync(join(inputDir, "diff.patch"), diff);
-  writeFileSync(join(inputDir, "functions.patch"), functions);
-  writeFileSync(join(inputDir, "related.md"), related(functions));
   if (prDiff !== diff) writeFileSync(join(inputDir, "pr.patch"), prDiff);
   if (trigger.instructions) writeFileSync(join(inputDir, "request.md"), trigger.instructions);
   writeJson(stateDir, "context.json", {
@@ -254,25 +305,36 @@ main(() => {
     previous,
     addedLines: addedLines(prDiff),
   });
+  const toPromptFinding = ({ id, severity, title, problem, path, line, replies }: FindingThread) => ({
+    id,
+    severity,
+    title,
+    problem,
+    path,
+    line,
+    replies,
+  });
   writeJson(inputDir, "pr.json", {
     title: pull.title,
     description: pull.body,
-    review: { mode, reason, since: mode === "incremental" ? since : null },
+    review: { mode, reason, since: mode === "incremental" ? since : null, mergeBase },
     ...(stack ? { stack } : {}),
     files,
-    previousFindings: previous.map(({ thread, url, ...finding }) => finding),
+    previousFindings: threads.open.map(toPromptFinding),
+    closedFindings: threads.closed.map(toPromptFinding),
     conversation,
   });
   const instructions = fromBase(run.base, ".github/redline/instructions.md");
   if (instructions) writeFileSync(join(inputDir, "instructions.md"), instructions);
   else log("No .github/redline/instructions.md on the base branch. Using the default review.");
-  // The project's agent guide, so the review knows how the project works. Named project.md because
-  // the action deletes every AGENTS.md and CLAUDE.md from the pull request's checkout.
+  // Read from the base branch so a pull request cannot change the project guide it is reviewed against.
   const guide = ["AGENTS.md", "CLAUDE.md"].map((name) => ({ name, text: fromBase(run.base, name) })).find((file) => file.text);
   if (guide?.text) {
     writeFileSync(join(inputDir, "project.md"), guide.text);
     log(`Using ${guide.name} from the base branch as project context.`);
   }
   output("review", "true");
-  log(`Prepared ${mode} review of PR #${run.pr} at ${run.head}. ${reason} ${files.length} changed files, ${previous.length} open findings, ${conversation.length} discussion entries.`);
+  log(
+    `Prepared ${mode} review of PR #${run.pr} at ${run.head}. ${reason} ${files.length} changed files, ${previous.length} open findings, ${threads.closed.length} closed findings, ${conversation.length} discussion entries.`,
+  );
 });
