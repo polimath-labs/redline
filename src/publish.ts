@@ -15,17 +15,17 @@ const list = (items: readonly string[]) => items.map((item) => `- ${safeText(ite
 const cell = (text: string) => safeText(text).replaceAll("|", "\\|");
 const explain = (finding: Finding) => `${safeText(finding.problem)}\n\n**Fix.** ${safeText(finding.fix)}`;
 
-main(() => {
+main(async () => {
   const context = readJson(join(stateDir, "context.json"), contextSchema);
   const report = validateReview(readJson(join(stateDir, "review.json"), Schema.Unknown), context);
   const endpoint = `repos/${context.repository}/pulls/${context.pr}`;
-  const pull = api([endpoint], pullSchema);
+  const pull = await api([endpoint], pullSchema);
   if (pull.state !== "open" || pull.draft || pull.head.sha !== context.head) {
     log("Review not posted: the PR changed while it was being reviewed.");
     return;
   }
 
-  const posted = new Set(pages(`${endpoint}/comments?per_page=100`, commentSchema).map((item) => item.body));
+  const posted = new Set((await pages(`${endpoint}/comments?per_page=100`, commentSchema)).map((item) => item.body));
   const location = (finding: Finding) => {
     const path = finding.path.split("/").map(encodeURIComponent).join("/").replaceAll("(", "%28").replaceAll(")", "%29");
     return `[\`${cell(finding.path.split("/").at(-1) ?? finding.path)}:${finding.line}\`](https://github.com/${context.repository}/blob/${context.head}/${path}#L${finding.line})`;

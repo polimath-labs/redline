@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { api, command, commentSchema, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
+import { api, command, commentSchema, ghApi, inputDir, log, main, output, pages, pullSchema, stateDir } from "./github";
 import { marker, readJson, runSchema, triggerSchema } from "./schema";
 
 const lockfiles = [":(exclude)bun.lock", ":(exclude)package-lock.json", ":(exclude)yarn.lock", ":(exclude)pnpm-lock.yaml"];
@@ -44,14 +44,8 @@ const openPullSchema = Schema.Struct({
   base: Schema.Struct({ ref: Schema.String }),
 });
 
-function stackContext(repository: string, currentPr: number, headRef: string | undefined, baseRef: string) {
+function stackContext(open: (typeof openPullSchema.Type)[], currentPr: number, headRef: string | undefined, baseRef: string) {
   if (!headRef) return undefined;
-  let open: ReadonlyArray<typeof openPullSchema.Type> = [];
-  try {
-    open = pages(`repos/${repository}/pulls?state=open&per_page=100`, openPullSchema);
-  } catch {
-    return undefined;
-  }
   const byHead = new Map(open.map((item) => [item.head.ref, item]));
   const byBase = new Map<string, (typeof openPullSchema.Type)[]>();
   for (const item of open) {
@@ -114,10 +108,9 @@ type FindingThread = {
   replies: Array<{ author: string; association: string; at: string; body: string }>;
 };
 
-function reviewThreads(repository: string, pr: number) {
+async function reviewThreads(repository: string, pr: number) {
   const [owner, repo] = repository.split("/");
-  const lines = command("gh", [
-    "api",
+  const lines = await ghApi([
     "graphql",
     "--paginate",
     "--jq",
@@ -208,7 +201,7 @@ function addedLines(diff: string) {
   return added;
 }
 
-main(() => {
+main(async () => {
   const trigger = readJson(join(stateDir, "trigger.json"), triggerSchema);
   const run = Schema.decodeUnknownSync(runSchema)({
     repository: process.env.GITHUB_REPOSITORY,
@@ -219,8 +212,15 @@ main(() => {
     failOn: process.env.FAIL_ON,
   });
   const endpoint = `repos/${run.repository}/pulls/${run.pr}`;
-  const pull = api([endpoint], pullSchema);
-  const reviews = pages(`${endpoint}/reviews?per_page=100`, commentSchema);
+  const [pull, reviews, threads, issueComments, inlineComments, openPulls] = await Promise.all([
+    api([endpoint], pullSchema),
+    pages(`${endpoint}/reviews?per_page=100`, commentSchema),
+    reviewThreads(run.repository, run.pr),
+    pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema),
+    pages(`${endpoint}/comments?per_page=100`, commentSchema),
+    // The stack is extra context, so a failed lookup doesn't stop the review.
+    pages(`repos/${run.repository}/pulls?state=open&per_page=100`, openPullSchema).catch(() => []),
+  ]);
 
   // The checkpoint is the commit Redline's last posted review covered. Only the workflow's own reviews count.
   const last = reviews.findLast((review) => review.user?.login === "github-actions[bot]" && review.body?.startsWith(marker) && review.commit_id);
@@ -269,7 +269,6 @@ main(() => {
   if (files.length > 200 || diff.length > 300_000) {
     throw new Error("PR too large to review: split PRs over 200 files or 300,000 diff characters.");
   }
-  const threads = reviewThreads(run.repository, run.pr);
   const relevant = (item: typeof commentSchema.Type) =>
     Boolean(item.body) && item.user?.type === "User" && !(item.id !== undefined && threads.redlineCommentIds.has(item.id));
   const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
@@ -283,12 +282,12 @@ main(() => {
     body: item.body,
   });
   const conversation = [
-    ...pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("comment")),
+    ...issueComments.filter(relevant).map(entry("comment")),
     ...reviews.filter(relevant).map(entry("review")),
-    ...pages(`${endpoint}/comments?per_page=100`, commentSchema).filter(relevant).map(entry("inline")),
+    ...inlineComments.filter(relevant).map(entry("inline")),
   ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
   const previous = threads.open.map(({ id, thread, severity, title, path, line, url }) => ({ id, thread, severity, title, path, line, url }));
-  const stack = stackContext(run.repository, run.pr, pull.head.ref, trigger.baseRef);
+  const stack = stackContext(openPulls, run.pr, pull.head.ref, trigger.baseRef);
 
   rmSync(inputDir, { recursive: true, force: true });
   mkdirSync(inputDir, { recursive: true });
