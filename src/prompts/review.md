@@ -16,7 +16,7 @@ You have up to 15 minutes. Plan around that limit.
 ## How to review
 
 1. Understand the code changes. Work out what it is meant to do and what depends on it.
-2. Read the PR diff in `/review/diff.patch` and the code around it. Account for every changed file. Ask how each change affects the general codebase. Note every candidate and keep going.
+2. Read the PR diff in `/review/diff.patch` and the code around it. Account for every changed file. If the diff is too large to read in full, skim generated files and read the riskiest code first. List what you didn't read in `gaps`. Ask how each change affects the general codebase. Note every candidate and keep going.
 3. Go back to each candidate, identify and find proof of how it is wrong. Keep the evidence that hold up.
 
 ## What to report

@@ -48,12 +48,12 @@ function resolveReadablePath(inputPath?: string): { root: string; prefix: string
   return { root: repoRoot, prefix: "", target: resolveFile(repoRoot, inputPath) };
 }
 
-// Keeps whole lines within MAX_BYTES, and always at least one line.
+// Keeps whole lines within MAX_BYTES. A longer first line, such as minified code, is cut.
 function fitLines(lines: string[]): string[] {
   let bytes = 0;
   for (const [index, line] of lines.entries()) {
     bytes += Buffer.byteLength(line, "utf8") + 1;
-    if (bytes > MAX_BYTES) return lines.slice(0, Math.max(index, 1));
+    if (bytes > MAX_BYTES) return index === 0 ? [`${line.slice(0, MAX_BYTES)} (line cut)`] : lines.slice(0, index);
   }
   return lines;
 }
