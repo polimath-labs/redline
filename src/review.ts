@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { generateText, stepCountIs } from "ai";
+import { generateText, type ModelMessage, stepCountIs } from "ai";
 import { homeDir, inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
@@ -8,22 +8,36 @@ import { resolveSandboxImage, startSandbox, stopSandbox } from "./sandbox";
 import { contextSchema, readJson } from "./schema";
 import { glob, grep, read, shell, submitReview } from "./tools";
 
-const messages = {
-  wrapUp:
-    "Stop starting new investigations and resolve candidates already under review. Update your working summary with confirmed findings, rejected candidates and their reasons, and unfinished checks.",
-  submitNow:
-    "You are almost out of time. Stop investigating and consolidate your review using the evidence you already gathered. Review your findings, drop unsupported claims, merge duplicates, and rank the remaining findings by impact. Call submit_review before the time limit. If coverage is incomplete, set status to incomplete and list unfinished checks in gaps.",
-};
-
 const wrapUpMinutes = 10;
 const submitMinutes = 13;
 const hardLimitMinutes = 15;
 const maxSteps = 120;
+const wrapUpStep = 100;
+const submitStep = 112;
+const recoverySteps = 5;
+
+const providerOptions = {
+  anthropic: {
+    cacheControl: { type: "ephemeral" as const },
+  },
+};
 
 function readAttachment(filename: string, heading: string): string {
   const path = join(inputDir, filename);
   if (!existsSync(path)) return "";
   return `## ${heading} (${filename})\n\n${readFileSync(path, "utf8").trim()}`;
+}
+
+// Keeps the tool list fixed across steps (avoiding prompt-cache busts and prefix-check errors)
+// while blocking further investigation once the submit-only window begins.
+function gateTool<T extends { execute?: (...args: never[]) => unknown }>(base: T, isSubmitOnly: () => boolean): T {
+  const run = base.execute;
+  if (!run) return base;
+  const execute = (...args: Parameters<typeof run>) => {
+    if (isSubmitOnly()) return "Time or step limit reached. Stop investigating and call submit_review now.";
+    return run(...args);
+  };
+  return { ...base, execute } as T;
 }
 
 export async function review(): Promise<void> {
@@ -47,27 +61,96 @@ export async function review(): Promise<void> {
       .filter(Boolean)
       .join("\n\n");
 
+    let wrapUpSent = false;
+    let submitSent = false;
+    let submitOnly = false;
+    const isSubmitOnly = () => submitOnly;
+
+    // The model only sees shell when the sandbox started.
+    const tools = {
+      read: gateTool(read, isSubmitOnly),
+      glob: gateTool(glob, isSubmitOnly),
+      grep: gateTool(grep, isSubmitOnly),
+      submit_review: submitReview(context, reviewPath),
+      ...(container ? { shell: gateTool(shell(container), isSubmitOnly) } : {}),
+    };
+
+    const initialMessages: ModelMessage[] = [{ role: "user", content: userPrompt }];
+    let lastStepMessages: ModelMessage[] = initialMessages;
+    const abortSignal = AbortSignal.timeout(hardLimitMinutes * 60_000);
+
     try {
-      const result = await generateText({
+      const first = await generateText({
         model,
         instructions: prompt,
-        prompt: userPrompt,
-        // The model only sees shell when the sandbox started.
-        tools: { read, glob, grep, submit_review: submitReview(context, reviewPath), ...(container ? { shell: shell(container) } : {}) },
+        messages: initialMessages,
+        tools,
+        providerOptions,
         stopWhen: [() => existsSync(reviewPath), stepCountIs(maxSteps)],
-        abortSignal: AbortSignal.timeout(hardLimitMinutes * 60_000),
-        prepareStep: () => {
+        abortSignal,
+        prepareStep: ({ messages, stepNumber }) => {
           const minutes = (Date.now() - start) / 60_000;
-          if (minutes >= submitMinutes) return { instructions: `${prompt}\n\n${messages.submitNow}`, activeTools: ["submit_review"] };
-          if (minutes >= wrapUpMinutes) return { instructions: `${prompt}\n\n${messages.wrapUp}` };
+          const clock = `${minutes.toFixed(1)} min elapsed (limit ${hardLimitMinutes} min), step ${stepNumber}/${maxSteps}`;
+          if ((minutes >= submitMinutes || stepNumber >= submitStep) && !submitSent) {
+            submitSent = true;
+            wrapUpSent = true;
+            submitOnly = true;
+            lastStepMessages = [
+              ...messages,
+              {
+                role: "user",
+                content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
+              },
+            ];
+            return { messages: lastStepMessages };
+          }
+          if ((minutes >= wrapUpMinutes || stepNumber >= wrapUpStep) && !wrapUpSent) {
+            wrapUpSent = true;
+            lastStepMessages = [
+              ...messages,
+              {
+                role: "user",
+                content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
+              },
+            ];
+            return { messages: lastStepMessages };
+          }
+          lastStepMessages = messages;
           return undefined;
         },
       });
 
+      let steps = first.steps.length;
+      let inputTokens = first.totalUsage.inputTokens ?? 0;
+      let outputTokens = first.totalUsage.outputTokens ?? 0;
+
+      if (!existsSync(reviewPath) && !abortSignal.aborted) {
+        submitOnly = true;
+        log("Agent stopped without calling submit_review. Sending one final submission reminder.");
+        const recovery = await generateText({
+          model,
+          instructions: prompt,
+          messages: [
+            ...lastStepMessages,
+            ...(first.steps.at(-1)?.response.messages ?? []),
+            {
+              role: "user",
+              content:
+                "You ended without calling submit_review. Call submit_review now with your finished review. If coverage is incomplete, set status to incomplete and list unread code in gaps.",
+            },
+          ],
+          tools,
+          providerOptions,
+          stopWhen: [() => existsSync(reviewPath), stepCountIs(recoverySteps)],
+          abortSignal,
+        });
+        steps += recovery.steps.length;
+        inputTokens += recovery.totalUsage.inputTokens ?? 0;
+        outputTokens += recovery.totalUsage.outputTokens ?? 0;
+      }
+
       const seconds = Math.round((Date.now() - start) / 1000);
-      const inputTokens = result.totalUsage.inputTokens ?? 0;
-      const outputTokens = result.totalUsage.outputTokens ?? 0;
-      log(`Review session finished in ${seconds}s (${result.steps.length} steps, ${inputTokens} in / ${outputTokens} out tokens, model ${modelSpec}).`);
+      log(`Review session finished in ${seconds}s (${steps} steps, ${inputTokens} in / ${outputTokens} out tokens, model ${modelSpec}).`);
 
       if (!existsSync(reviewPath)) throw new Error("The agent ended without submitting a review.");
     } finally {
