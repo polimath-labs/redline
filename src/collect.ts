@@ -10,31 +10,35 @@ function git(args: string[]) {
   return command("git", ["-c", "core.quotePath=false", ...args]);
 }
 
+const threadCommentsSchema = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      databaseId: Schema.Number,
+      url: Schema.String,
+      body: Schema.String,
+      createdAt: Schema.String,
+      authorAssociation: Schema.String,
+      author: Schema.NullOr(Schema.Struct({ __typename: Schema.String, login: Schema.String })),
+    }),
+  ),
+});
 // Closed threads keep Redline from reopening dismissed findings.
 const threadSchema = Schema.Struct({
   id: Schema.String,
   isResolved: Schema.Boolean,
   path: Schema.String,
   line: Schema.NullOr(Schema.Number),
-  comments: Schema.Struct({
-    nodes: Schema.Array(
-      Schema.Struct({
-        databaseId: Schema.Number,
-        url: Schema.String,
-        body: Schema.String,
-        createdAt: Schema.String,
-        authorAssociation: Schema.String,
-        author: Schema.NullOr(Schema.Struct({ __typename: Schema.String, login: Schema.String })),
-      }),
-    ),
-  }),
+  first: threadCommentsSchema,
+  recent: threadCommentsSchema,
 });
+// The first comment identifies a Redline finding, even when a long thread pushes it out of the recent 100.
 const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { id isResolved path line comments(first: 100) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } } }
+    nodes { id isResolved path line first: comments(first: 1) { ...comments } recent: comments(last: 100) { ...comments } }
   } } }
-}`;
+}
+fragment comments on PullRequestReviewCommentConnection { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
 
 const openPullSchema = Schema.Struct({
@@ -132,8 +136,8 @@ async function reviewThreads(repository: string, pr: number) {
 
   for (const line of lines.split("\n").filter(Boolean)) {
     const thread = Schema.decodeUnknownSync(threadSchema)(JSON.parse(line));
-    const [first, ...rest] = thread.comments.nodes;
-    const toReply = (comment: (typeof thread.comments.nodes)[number]): Reply => ({
+    const first = thread.first.nodes[0];
+    const toReply = (comment: (typeof thread.recent.nodes)[number]): Reply => ({
       author: comment.author?.login ?? "unknown",
       association: comment.authorAssociation,
       at: comment.createdAt,
@@ -151,11 +155,11 @@ async function reviewThreads(repository: string, pr: number) {
         path: thread.path,
         line: thread.line,
         url: first.url,
-        replies: rest.map(toReply),
+        replies: thread.recent.nodes.filter((comment) => comment.databaseId !== first.databaseId).map(toReply),
       };
       (thread.isResolved ? closed : open).push(item);
     } else {
-      const people = thread.comments.nodes.filter((comment) => comment.body && comment.author?.__typename === "User");
+      const people = thread.recent.nodes.filter((comment) => comment.body && comment.author?.__typename === "User");
       inline.push(...people.map((comment) => ({ kind: "inline", path: thread.path, line: thread.line, resolved: thread.isResolved, ...toReply(comment) })));
     }
   }
