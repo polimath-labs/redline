@@ -28,10 +28,23 @@ Redline does not guess the provider from the API key format. The `provider/` pre
 | OpenAI            | `openai/`            | `OPENAI_API_KEY`                             | Direct OpenAI API. |
 | Google            | `google/`            | `GOOGLE_GENERATIVE_AI_API_KEY`               | Direct Gemini API. |
 | OpenRouter        | `openrouter/`        | `OPENROUTER_API_KEY`                         | OpenAI-compatible endpoint at `openrouter.ai/api/v1`. |
+| Vercel AI Gateway | `vercel/`            | `AI_GATEWAY_API_KEY`                         | Model IDs keep their own slash, as in `vercel/creator/model`. |
 | xAI               | `xai/`               | `XAI_API_KEY`                                | Direct xAI API. |
 | Groq              | `groq/`              | `GROQ_API_KEY`                               | Direct Groq API. |
 | DeepSeek          | `deepseek/`          | `DEEPSEEK_API_KEY`                           | Direct DeepSeek API. |
 | OpenAI-compatible | `openai-compatible/` | `OPENAI_BASE_URL`, optional `OPENAI_API_KEY` | Self-hosted servers or internal proxies. |
+
+### Use Vercel AI Gateway
+
+To review through [Vercel AI Gateway](https://vercel.com/docs/ai-gateway), set `model` to `vercel/` plus the model's Gateway ID, and pass `AI_GATEWAY_API_KEY`:
+
+```yaml
+      - uses: polimath-labs/redline@latest
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+        with:
+          model: vercel/deepseek/deepseek-v4.1-flash
+```
 
 ### Use a custom OpenAI-compatible endpoint
 

@@ -108,7 +108,7 @@ runs:
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
           -u OPENCODE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY \
           -u GOOGLE_GENERATIVE_AI_API_KEY -u OPENROUTER_API_KEY \
-          -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY \
+          -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY -u AI_GATEWAY_API_KEY \
           bash -eo pipefail -c "$REDLINE_SETUP"
 
     - name: Review
