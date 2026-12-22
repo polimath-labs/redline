@@ -55,6 +55,7 @@ main(async () => {
   const incomplete = report.status === "incomplete" ? "This review didn't cover every change. The list below says what's left." : "";
   const gaps = report.gaps.length === 0 ? "" :
     `<details${incomplete ? " open" : ""}>\n<summary>Still to check (${report.gaps.length})</summary>\n\n${list(report.gaps)}\n\n</details>`;
+  const nitpicks = report.nitpicks.length === 0 ? "" : `<details>\n<summary>Nitpicks (${report.nitpicks.length})</summary>\n\n${list(report.nitpicks)}\n\n</details>`;
   const body = (...extra: string[]) => [
     marker,
     `## ${headline[report.mergeRisk.level]}`,
@@ -64,6 +65,7 @@ main(async () => {
     resolved,
     `**What changed**\n\n${list(report.changes)}`,
     `<details>\n<summary>What I checked (${report.checked.length})</summary>\n\n${list(report.checked)}\n\n</details>`,
+    nitpicks,
     incomplete,
     gaps,
     ...extra,

@@ -10,6 +10,7 @@ export const reviewSchema = Schema.Struct({
   changes: Schema.Array(text(160)).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
   checked: Schema.Array(text(160)).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
   gaps: Schema.Array(text(250)).check(Schema.isMaxLength(6)),
+  nitpicks: Schema.Array(text(250)),
   mergeRisk: Schema.Struct({
     level: Schema.Literals(["low", "medium", "high"]),
     reason: text(300),
@@ -44,7 +45,6 @@ export const runSchema = Schema.Struct({
   pr: positiveInt,
   head: sha,
   base: sha,
-  maxFindings: positiveInt,
   failOn: Schema.Literals(["high", "medium", "never"]),
 });
 
@@ -88,9 +88,6 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
   const report = Schema.decodeUnknownSync(reviewSchema, { onExcessProperty: "error" })(input);
   const errors: string[] = [];
 
-  if (report.findings.length > context.maxFindings) {
-    errors.push(`At most ${context.maxFindings} findings (got ${report.findings.length}). Keep the strongest.`);
-  }
   const validIds = new Set(context.previous.map((finding) => finding.id));
   const unknownIds = report.previous.filter((entry) => !validIds.has(entry.id)).map((entry) => entry.id);
   if (unknownIds.length > 0) {
