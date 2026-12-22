@@ -8,6 +8,7 @@ import { errorMessage } from "./schema";
 export const redlineDir = process.env.REDLINE_DIR || join(process.env.RUNNER_TEMP || tmpdir(), "redline");
 export const stateDir = join(redlineDir, "state");
 export const inputDir = join(redlineDir, "input");
+export const homeDir = join(redlineDir, "home");
 
 const userSchema = Schema.NullOr(Schema.Struct({ login: Schema.String, type: Schema.String }));
 
@@ -22,8 +23,10 @@ export const pullSchema = Schema.Struct({
 });
 
 export const commentSchema = Schema.Struct({
+  id: Schema.optional(Schema.Number),
   body: Schema.NullOr(Schema.String),
   user: userSchema,
+  author_association: Schema.optional(Schema.String),
   created_at: Schema.optional(Schema.String),
   submitted_at: Schema.optional(Schema.NullOr(Schema.String)),
   commit_id: Schema.optional(Schema.NullOr(Schema.String)),

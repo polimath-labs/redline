@@ -17,12 +17,12 @@ flowchart LR
 
 ## Pipeline
 
-Redline runs four subcommands from one Node.js bundle, `redline.mjs`:
+Redline runs five subcommands from one Node.js bundle, `redline.mjs`:
 
 1. `resolve` checks the GitHub event, skips drafts, forks, closed PRs, and unauthorized comments, reacts to `/redline review` commands, and writes `state/trigger.json`.
 2. `collect` builds the full or incremental diff and skips no-op rebases. It gathers unresolved bot threads, stacked PRs, and base-branch rules, then writes `input/*` and `state/context.json`.
-3. Between `collect` and `review`, the action runs the optional `setup` command. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-dependencies-with-setup).
-4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `bash`, and `submit_review`. It nudges the agent to wrap up at 10 minutes and locks tools to `submit_review` at 13 minutes. Runs abort at 15 minutes or 120 steps.
+3. `setup` runs the optional `setup` command inside the sandbox Docker image with writable `/repo` and `/home/redline`. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-tools-and-dependencies-with-setup).
+4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `shell`, and `submit_review`. It sends reminder messages at 10 minutes to wrap up and at 13 minutes to submit. Runs abort at 15 minutes.
 5. `publish` validates `state/review.json`, posts the review and inline comments, and resolves fixed threads. It fails the check when merge risk meets or exceeds `fail_on`.
 
 ## Artifact layout
@@ -35,11 +35,10 @@ $RUNNER_TEMP/redline/        REDLINE_DIR
 │   ├── trigger.json         resolve writes
 │   ├── context.json         collect writes
 │   └── review.json          review writes, publish reads
+├── home/                    setup writes tools and caches here, review mounts it read-only at /home/redline
 └── input/                   collect writes, agent tools read it at /review/
     ├── pr.json
     ├── diff.patch
-    ├── functions.patch
-    ├── related.md
     ├── pr.patch
     ├── project.md
     ├── instructions.md
@@ -61,15 +60,14 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 - Rules, `AGENTS.md` and `CLAUDE.md` come from the base branch, never from the PR head.
 - The workflow file comes from the PR. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
 - Untrusted PR text never enters a shell command or step output. Redline passes it through files or data-only environment variables.
-- `setup` runs with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
-- `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `bash`.
+- `setup` runs inside the sandbox container with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
+- `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `shell`.
 - Fork PRs are skipped so untrusted branches cannot prompt-inject the model into leaking your API key.
 
 ## Release distribution
 
 - `dist/` is gitignored and never committed.
-- A push to `main` that changes `src/`, `action.yml`, `package.json` or `bun.lock` triggers `.github/workflows/release.yml`. Docs changes alone don't release.
-- The workflow raises the patch version by one and commits it to `main` as `github-actions[bot]`. To release a minor or major version, set `version` in `package.json` above the latest release, and the workflow ships it as it is.
-- The workflow typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
-- GitHub writes the release notes from the titles of the pull requests merged since the last release.
-- `action.yml` downloads and sha256-verifies `redline.mjs`, caches it by version, and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.
+- A push to `main` that changes `src/`, `action.yml`, `package.json`, or `bun.lock` runs the `edge` job in `.github/workflows/release.yml`. It builds `dist/redline.mjs` and updates the rolling `edge` tag and prerelease (`polimath-labs/redline@edge`). Docs changes alone don't build.
+- Cuts to `latest` are manual via `workflow_dispatch` on `.github/workflows/release.yml` (`minor` or `patch`). For a major release, bump `package.json` manually first: if `package.json` is already set above the latest `v*.*.*` tag, the workflow ships that version as-is. Otherwise it bumps `package.json` and commits `Release vX.Y.Z` to `main`. It then creates `vX.Y.Z` if it doesn't exist, uploads `dist/redline.mjs` and `dist/checksums.txt`, creates the release, and moves `latest`.
+- GitHub writes release notes from the titles of pull requests merged since the last `vX.Y.Z` tag.
+- `action.yml` downloads and sha256-verifies `redline.mjs` from `edge` (when referenced as `@edge`) or `v<version>` (cached by version) and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.

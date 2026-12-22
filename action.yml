@@ -17,11 +17,11 @@ inputs:
     required: false
     default: high
   setup:
-    description: Optional shell command to install repo dependencies before the review.
+    description: Optional shell command to install tools and repo dependencies inside the sandbox before the review.
     required: false
     default: ""
   sandbox_image:
-    description: Optional Docker image to enable the networkless read-only bash tool (for example, node:24-bookworm).
+    description: Optional Docker image to enable the networkless read-only shell tool (defaults to ghcr.io/polimath-labs/redline-sandbox when setup is set).
     required: false
     default: ""
 
@@ -33,8 +33,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
-        echo "value=$version" >> "$GITHUB_OUTPUT"
+        if [[ "${GITHUB_ACTION_REF:-}" == "edge" ]]; then
+          echo "tag=edge" >> "$GITHUB_OUTPUT"
+        else
+          version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+        fi
         if [[ -f "$GITHUB_ACTION_PATH/dist/redline.mjs" ]]; then
           echo "local=true" >> "$GITHUB_OUTPUT"
         else
@@ -43,16 +47,16 @@ runs:
 
     - uses: actions/cache@v4
       id: cache
-      if: steps.version.outputs.local != 'true'
+      if: steps.version.outputs.local != 'true' && steps.version.outputs.tag != 'edge'
       with:
         path: ${{ runner.temp }}/redline-bundle
-        key: redline-bundle-${{ steps.version.outputs.value }}
+        key: redline-bundle-${{ steps.version.outputs.tag }}
 
     - name: Download bundle
       id: bundle
       shell: bash
       env:
-        VERSION: ${{ steps.version.outputs.value }}
+        TAG: ${{ steps.version.outputs.tag }}
         LOCAL: ${{ steps.version.outputs.local }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
@@ -62,9 +66,9 @@ runs:
           exit 0
         fi
         dir="$RUNNER_TEMP/redline-bundle"
-        if [[ "$CACHE_HIT" != "true" || ! -f "$dir/redline.mjs" ]]; then
+        if [[ "$TAG" == "edge" || "$CACHE_HIT" != "true" || ! -f "$dir/redline.mjs" ]]; then
           mkdir -p "$dir"
-          base="https://github.com/polimath-labs/redline/releases/download/v$VERSION"
+          base="https://github.com/polimath-labs/redline/releases/download/$TAG"
           curl --fail --location --silent --show-error --retry 3 "$base/redline.mjs" -o "$dir/redline.mjs"
           curl --fail --location --silent --show-error --retry 3 "$base/checksums.txt" -o "$dir/checksums.txt"
           (cd "$dir" && sha256sum -c checksums.txt)
@@ -101,14 +105,16 @@ runs:
       if: steps.collect.outputs.review == 'true' && inputs.setup != ''
       shell: bash
       env:
+        REDLINE_DIR: ${{ runner.temp }}/redline
         REDLINE_SETUP: ${{ inputs.setup }}
+        SANDBOX_IMAGE: ${{ inputs.sandbox_image }}
       run: |
         set -euo pipefail
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
           -u OPENCODE_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY \
           -u GOOGLE_GENERATIVE_AI_API_KEY -u OPENROUTER_API_KEY \
           -u XAI_API_KEY -u GROQ_API_KEY -u DEEPSEEK_API_KEY -u AI_GATEWAY_API_KEY \
-          bash -eo pipefail -c "$REDLINE_SETUP"
+          node "${{ steps.bundle.outputs.path }}" setup
 
     - name: Review
       if: steps.collect.outputs.review == 'true'
@@ -118,6 +124,7 @@ runs:
         PR_NUMBER: ${{ steps.resolve.outputs.pr }}
         REDLINE_DIR: ${{ runner.temp }}/redline
         SANDBOX_IMAGE: ${{ inputs.sandbox_image }}
+        REDLINE_SETUP: ${{ inputs.setup }}
       run: |
         set -euo pipefail
         env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \

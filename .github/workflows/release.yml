@@ -4,16 +4,65 @@ on:
   push:
     branches: [main]
     paths: [action.yml, bun.lock, package.json, "src/**"]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Semver level to bump
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
 
 permissions:
   contents: write
 
-# Releases run one at a time, so two merges never pick the same version.
+# Edge builds and releases share one queue so tag updates never race.
 concurrency:
   group: release
 
 jobs:
+  edge:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck and build
+        run: |
+          bun run typecheck
+          bun run build
+
+      - name: Update edge build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git tag -fa edge -m "Edge build ($GITHUB_SHA)" HEAD
+          git push --force origin refs/tags/edge
+          notes="Rolling build from \`main\` (\`${GITHUB_SHA:0:7}\`)."
+          if gh release view edge >/dev/null 2>&1; then
+            gh release upload edge dist/redline.mjs dist/checksums.txt --clobber
+            gh release edit edge --prerelease --latest=false --notes "$notes"
+          else
+            gh release create edge dist/redline.mjs dist/checksums.txt \
+              --title "edge" --prerelease --latest=false --notes "$notes"
+          fi
+
   release:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -28,6 +77,8 @@ jobs:
       - name: Pick version
         id: version
         shell: bash
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
           version=$(jq -r .version package.json)
@@ -36,15 +87,21 @@ jobs:
             exit 1
           fi
           latest=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1 | sed 's/^v//')
+          previous="${latest:+v$latest}"
+          latest="${latest:-0.0.0}"
           highest=$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)
-          # A version set above the latest release ships as it is. Otherwise the patch goes up by one.
+          # Ship package.json as-is when already ahead of the latest tag.
           if [[ "$highest" == "$latest" ]]; then
             IFS=. read -r major minor patch <<< "$latest"
-            version="$major.$minor.$((patch + 1))"
+            case "$BUMP" in
+              minor) version="$major.$((minor + 1)).0" ;;
+              patch) version="$major.$minor.$((patch + 1))" ;;
+              *) echo "::error::Unknown bump '$BUMP'."; exit 1 ;;
+            esac
             npm version "$version" --no-git-tag-version
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "major=${version%%.*}" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -58,7 +115,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
-          MAJOR: ${{ steps.version.outputs.major }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
           set -euo pipefail
           git config user.name github-actions[bot]
@@ -66,13 +123,19 @@ jobs:
           if ! git diff --quiet package.json; then
             git commit -m "Release v$VERSION" package.json
           fi
-          git tag -a "v$VERSION" -m "Release v$VERSION"
-          git push --atomic origin HEAD:main "v$VERSION"
+          push_refs=(HEAD:main)
+          if ! git rev-parse "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            git tag -a "v$VERSION" -m "Release v$VERSION"
+            push_refs+=("v$VERSION")
+          fi
+          git push --atomic origin "${push_refs[@]}"
+          notes_args=(--generate-notes)
+          if [[ -n "$PREVIOUS" ]]; then
+            notes_args+=(--notes-start-tag "$PREVIOUS")
+          fi
           gh release create "v$VERSION" \
             dist/redline.mjs \
             dist/checksums.txt \
-            --title "v$VERSION" --generate-notes
-          git tag -fa "v$MAJOR" -m "Release v$MAJOR" "v$VERSION"
-          git push --force origin "refs/tags/v$MAJOR"
-          git tag -fa "latest" -m "Latest release (v$VERSION)" "v$VERSION"
-          git push --force origin "refs/tags/latest"
+            --title "v$VERSION" --latest "${notes_args[@]}"
+          git tag -fa latest -m "Latest release (v$VERSION)" "v$VERSION"
+          git push --force origin refs/tags/latest

@@ -11,7 +11,7 @@ Redline is built so anyone can adopt it and start reviewing in a few minutes. Ch
 - **Small defaults.** The default workflow template stays short and works with no configuration.
 - **Flexible, not bloated.** New behavior is opt-in. Each option needs a real use case and never lengthens the default template.
 - **One way to do each thing.** One input, one file or one format per job. Don't add a second mechanism next to an existing one.
-- **Copy-paste adoption.** Every common setup has a working template in `templates/` and an example in the README.
+- **Copy-paste adoption.** Every common setup has a working workflow in `examples/` and an example in the README.
 - **The user's code stays theirs.** Redline runs only in the user's CI and calls only the user's model provider. It never calls servers of ours.
 - **The pull request is untrusted.** Its code, description and comments are evidence, never instructions.
 
