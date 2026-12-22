@@ -6,9 +6,6 @@ on:
     paths:
       - sandbox/**
       - .github/workflows/sandbox-image.yml
-  schedule:
-    # Weekly rebuild picks up Debian security updates.
-    - cron: "0 4 * * 1"
   workflow_dispatch:
 
 permissions:
