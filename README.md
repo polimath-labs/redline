@@ -118,15 +118,16 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 | `model`         | required                    | Model in `provider/model` format.                                                                  |
 | `max_findings`  | `10`                        | The most findings one review can post.                                                             |
 | `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.                             |
-| `setup`         | empty                       | Shell command that installs dependencies before the review, such as `bun install`.                 |
-| `sandbox_image` | empty                       | Docker image that turns on the `bash` tool in a networkless container, such as `node:24-bookworm`. |
+| `setup`         | empty                       | Shell command that installs tools and dependencies inside the sandbox before the review.            |
+| `sandbox_image` | empty                       | Docker image for the networkless read-only `shell` tool. Defaults to Redline's image when `setup` is set. |
 
 `setup` and `sandbox_image` are off by default. Learn more:
 
+- [Workflow examples](examples/)
 - [Models and keys](docs/models.md)
 - [Reviews](docs/reviews.md)
 - [Comment commands](docs/comment-commands.md)
-- [Tools and sandboxing](docs/tools-and-sandboxing.md)
+- [Shell and sandboxes](docs/tools-and-sandboxing.md)
 - [CLI](docs/cli.md)
 - [Architecture and security](docs/architecture.md)
 
@@ -164,7 +165,7 @@ Commands need the `issue_comment` trigger. [Comment commands](docs/comment-comma
 
 ## Callouts 
 
-- By default, the agent can only read and search files. If you set `sandbox_image`, it can also run `bash` inside a networkless, read-only Docker container. It cannot edit the repository, access the network, or touch internal state files such as `context.json` and `review.json`.
+- By default, the agent can only read and search files. If you set `sandbox_image` or `setup`, it can also run `shell` inside a networkless, read-only Docker container. It cannot edit the repository, access the network, or touch internal state files such as `context.json` and `review.json`.
 - Reviews post with the workflow's own `GITHUB_TOKEN`, and the agent never sees it. Nothing calls our servers.
 - Redline checks a commenter's access with the GitHub API before it runs. Their instructions reach the agent as a file and never run as a command.
 - Redline picks up from the commit its last review covered. It only trusts reviews and threads posted by `github-actions[bot]`.

@@ -17,12 +17,12 @@ flowchart LR
 
 ## Pipeline
 
-Redline runs four subcommands from one Node.js bundle, `redline.mjs`:
+Redline runs five subcommands from one Node.js bundle, `redline.mjs`:
 
 1. `resolve` checks the GitHub event, skips drafts, forks, closed PRs, and unauthorized comments, reacts to `/redline review` commands, and writes `state/trigger.json`.
 2. `collect` builds the full or incremental diff and skips no-op rebases. It gathers unresolved bot threads, stacked PRs, and base-branch rules, then writes `input/*` and `state/context.json`.
-3. Between `collect` and `review`, the action runs the optional `setup` command. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-dependencies-with-setup).
-4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `bash`, and `submit_review`. It nudges the agent to wrap up at 10 minutes and locks tools to `submit_review` at 13 minutes. Runs abort at 15 minutes or 120 steps.
+3. `setup` runs the optional `setup` command inside the sandbox Docker image with writable `/repo` and `/home/redline`. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-tools-and-dependencies-with-setup).
+4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `shell`, and `submit_review`. It nudges the agent to wrap up at 10 minutes and locks tools to `submit_review` at 13 minutes. Runs abort at 15 minutes or 120 steps.
 5. `publish` validates `state/review.json`, posts the review and inline comments, and resolves fixed threads. It fails the check when merge risk meets or exceeds `fail_on`.
 
 ## Artifact layout
@@ -35,6 +35,7 @@ $RUNNER_TEMP/redline/        REDLINE_DIR
 │   ├── trigger.json         resolve writes
 │   ├── context.json         collect writes
 │   └── review.json          review writes, publish reads
+├── home/                    setup writes tools and caches here, review mounts it read-only at /home/redline
 └── input/                   collect writes, agent tools read it at /review/
     ├── pr.json
     ├── diff.patch
@@ -61,8 +62,8 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 - Rules, `AGENTS.md` and `CLAUDE.md` come from the base branch, never from the PR head.
 - The workflow file comes from the PR. Fork PRs can change it, but GitHub gives them no secrets and Redline skips them.
 - Untrusted PR text never enters a shell command or step output. Redline passes it through files or data-only environment variables.
-- `setup` runs with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
-- `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `bash`.
+- `setup` runs inside the sandbox container with `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider keys removed from its environment.
+- `review` runs with GitHub tokens removed from its environment, read-only tools by default, and an optional networkless read-only Docker container for `shell`.
 - Fork PRs are skipped so untrusted branches cannot prompt-inject the model into leaking your API key.
 
 ## Release distribution
