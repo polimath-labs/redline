@@ -51,7 +51,7 @@ flowchart TD
 
 - Pull requests over 200 changed files or 300,000 diff characters fail before the review starts. Split them into smaller pull requests.
 - Redline excludes `bun.lock`, `package-lock.json`, `yarn.lock`, and `pnpm-lock.yaml` from the diff.
-- Each review stops at 120 steps or 15 minutes. Redline sends wrap-up reminders at 10 minutes (or step 100) and requires submission from 13 minutes (or step 112).
+- Each review stops at 15 minutes. Redline sends a wrap-up reminder at 10 minutes and requires submission from 13 minutes.
 
 ## Gate merges with branch protection
 

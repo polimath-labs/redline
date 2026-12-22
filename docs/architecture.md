@@ -22,7 +22,7 @@ Redline runs five subcommands from one Node.js bundle, `redline.mjs`:
 1. `resolve` checks the GitHub event, skips drafts, forks, closed PRs, and unauthorized comments, reacts to `/redline review` commands, and writes `state/trigger.json`.
 2. `collect` builds the full or incremental diff and skips no-op rebases. It gathers unresolved bot threads, stacked PRs, and base-branch rules, then writes `input/*` and `state/context.json`.
 3. `setup` runs the optional `setup` command inside the sandbox Docker image with writable `/repo` and `/home/redline`. See [tools-and-sandboxing.md](tools-and-sandboxing.md#install-tools-and-dependencies-with-setup).
-4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `shell`, and `submit_review`. It sends reminder messages at 10 minutes (or step 100) to wrap up and at 13 minutes (or step 112) to submit. Runs abort at 15 minutes or 120 steps.
+4. `review` runs the Vercel AI SDK review loop with `read`, `glob`, `grep`, optional sandboxed `shell`, and `submit_review`. It sends reminder messages at 10 minutes to wrap up and at 13 minutes to submit. Runs abort at 15 minutes.
 5. `publish` validates `state/review.json`, posts the review and inline comments, and resolves fixed threads. It fails the check when merge risk meets or exceeds `fail_on`.
 
 ## Artifact layout

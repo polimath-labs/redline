@@ -11,9 +11,6 @@ import { glob, grep, read, shell, submitReview } from "./tools";
 const wrapUpMinutes = 10;
 const submitMinutes = 13;
 const hardLimitMinutes = 15;
-const maxSteps = 120;
-const wrapUpStep = 100;
-const submitStep = 112;
 const recoverySteps = 5;
 
 const providerOptions = {
@@ -34,7 +31,7 @@ function gateTool<T extends { execute?: (...args: never[]) => unknown }>(base: T
   const run = base.execute;
   if (!run) return base;
   const execute = (...args: Parameters<typeof run>) => {
-    if (isSubmitOnly()) return "Time or step limit reached. Stop investigating and call submit_review now.";
+    if (isSubmitOnly()) return "Time limit reached. Stop investigating and call submit_review now.";
     return run(...args);
   };
   return { ...base, execute } as T;
@@ -86,12 +83,12 @@ export async function review(): Promise<void> {
         messages: initialMessages,
         tools,
         providerOptions,
-        stopWhen: [() => existsSync(reviewPath), stepCountIs(maxSteps)],
+        stopWhen: () => existsSync(reviewPath),
         abortSignal,
-        prepareStep: ({ messages, stepNumber }) => {
+        prepareStep: ({ messages }) => {
           const minutes = (Date.now() - start) / 60_000;
-          const clock = `${minutes.toFixed(1)} min elapsed (limit ${hardLimitMinutes} min), step ${stepNumber}/${maxSteps}`;
-          if ((minutes >= submitMinutes || stepNumber >= submitStep) && !submitSent) {
+          const clock = `${minutes.toFixed(1)} min elapsed (limit ${hardLimitMinutes} min)`;
+          if (minutes >= submitMinutes && !submitSent) {
             submitSent = true;
             wrapUpSent = true;
             submitOnly = true;
@@ -104,7 +101,7 @@ export async function review(): Promise<void> {
             ];
             return { messages: lastStepMessages };
           }
-          if ((minutes >= wrapUpMinutes || stepNumber >= wrapUpStep) && !wrapUpSent) {
+          if (minutes >= wrapUpMinutes && !wrapUpSent) {
             wrapUpSent = true;
             lastStepMessages = [
               ...messages,
