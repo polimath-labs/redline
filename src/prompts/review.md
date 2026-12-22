@@ -23,7 +23,8 @@ You have up to 15 minutes. Plan around that limit so you call `submit_review` in
 
 Report every problem this change introduces that the author would fix if they knew. Security, correctness, performance, and needless complexity are in scope. Each finding matters in practice and points to an added line. Show a concrete scenario from the code. Leave out style, lint, existing problems, intentional changes, and guesses. No findings is a valid result.
 
-- Report a repeated pattern once and name the other instances.
+- When you find a problem, look for related ones, such as the same mistake elsewhere. Report them as one finding and name each place.
+- Avoid nitpicks. If they are worth mentioning, list them in `nitpicks`, never as findings. Findings must be serious.
 - Do not duplicate `previousFindings`. Do not reopen `closedFindings` unless new commits reintroduce or worsen the defect.
 - Give every entry in `previousFindings` a status in `previous`. Mark it `fixed` only after reading the current code and confirming the defect is gone. Otherwise mark it `open`.
 
@@ -44,3 +45,4 @@ Write directly to the PR author using repo paths. Plain sentences, one idea each
 - `fix`: smallest change the evidence supports (1 sentence).
 - `mergeRisk.reason`: what to do before merging.
 - `changes`, `checked`, `gaps`: short lists (`gaps` is empty when complete).
+- `nitpicks`: one short line each, starting with `path:line`. Leave it empty when there are none.

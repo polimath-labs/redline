@@ -10,6 +10,7 @@ Each run posts one review comment from `github-actions[bot]`. The comment contai
 - A table of new findings, each paired with an inline comment on the added line and the smallest fix the evidence supports.
 - Links to findings still open or fixed since the last review.
 - A summary of what changed, what the reviewer checked, and any gaps it did not finish.
+- A collapsed list of nitpicks, when there are any. They never affect the merge risk.
 
 A clean pull request gets "Good to merge" and no findings. If GitHub rejects inline comments, Redline puts the findings in the review summary instead.
 

@@ -10,6 +10,7 @@ export const reviewSchema = Schema.Struct({
   changes: Schema.Array(text(160)).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
   checked: Schema.Array(text(160)).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
   gaps: Schema.Array(text(250)).check(Schema.isMaxLength(6)),
+  nitpicks: Schema.Array(text(250)),
   mergeRisk: Schema.Struct({
     level: Schema.Literals(["low", "medium", "high"]),
     reason: text(300),
