@@ -67,8 +67,7 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 ## Release distribution
 
 - `dist/` is gitignored and never committed.
-- A push to `main` that changes `src/`, `action.yml`, `package.json` or `bun.lock` triggers `.github/workflows/release.yml`. Docs changes alone don't release.
-- The workflow raises the patch version by one and commits it to `main` as `github-actions[bot]`. To release a minor or major version, set `version` in `package.json` above the latest release, and the workflow ships it as it is.
-- The workflow typechecks, builds `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `v<major>` and `latest` tags.
-- GitHub writes the release notes from the titles of the pull requests merged since the last release.
-- `action.yml` downloads and sha256-verifies `redline.mjs`, caches it by version, and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.
+- A push to `main` that changes `src/`, `action.yml`, `package.json`, or `bun.lock` runs the `edge` job in `.github/workflows/release.yml`. It builds `dist/redline.mjs` and updates the rolling `edge` tag and prerelease (`polimath-labs/redline@edge`). Docs changes alone don't build.
+- Cuts to `latest` are manual via `workflow_dispatch` on `.github/workflows/release.yml` (`patch`, `minor`, or `major`). The workflow bumps `package.json`, commits `Release vX.Y.Z` to `main`, builds and uploads `dist/redline.mjs` and `dist/checksums.txt`, creates release `vX.Y.Z`, and moves the `latest` tag.
+- GitHub writes release notes from the titles of pull requests merged since the last `vX.Y.Z` tag.
+- `action.yml` downloads and sha256-verifies `redline.mjs` from `edge` (when referenced as `@edge`) or `v<version>` (cached by version) and runs it on the runner's Node.js. When a local `dist/redline.mjs` exists in the action checkout, `action.yml` uses it directly.

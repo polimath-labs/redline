@@ -33,8 +33,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
-        echo "value=$version" >> "$GITHUB_OUTPUT"
+        if [[ "${GITHUB_ACTION_REF:-}" == "edge" ]]; then
+          echo "tag=edge" >> "$GITHUB_OUTPUT"
+        else
+          version=$(jq -r .version "$GITHUB_ACTION_PATH/package.json")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+        fi
         if [[ -f "$GITHUB_ACTION_PATH/dist/redline.mjs" ]]; then
           echo "local=true" >> "$GITHUB_OUTPUT"
         else
@@ -43,16 +47,16 @@ runs:
 
     - uses: actions/cache@v4
       id: cache
-      if: steps.version.outputs.local != 'true'
+      if: steps.version.outputs.local != 'true' && steps.version.outputs.tag != 'edge'
       with:
         path: ${{ runner.temp }}/redline-bundle
-        key: redline-bundle-${{ steps.version.outputs.value }}
+        key: redline-bundle-${{ steps.version.outputs.tag }}
 
     - name: Download bundle
       id: bundle
       shell: bash
       env:
-        VERSION: ${{ steps.version.outputs.value }}
+        TAG: ${{ steps.version.outputs.tag }}
         LOCAL: ${{ steps.version.outputs.local }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
@@ -62,9 +66,9 @@ runs:
           exit 0
         fi
         dir="$RUNNER_TEMP/redline-bundle"
-        if [[ "$CACHE_HIT" != "true" || ! -f "$dir/redline.mjs" ]]; then
+        if [[ "$TAG" == "edge" || "$CACHE_HIT" != "true" || ! -f "$dir/redline.mjs" ]]; then
           mkdir -p "$dir"
-          base="https://github.com/polimath-labs/redline/releases/download/v$VERSION"
+          base="https://github.com/polimath-labs/redline/releases/download/$TAG"
           curl --fail --location --silent --show-error --retry 3 "$base/redline.mjs" -o "$dir/redline.mjs"
           curl --fail --location --silent --show-error --retry 3 "$base/checksums.txt" -o "$dir/checksums.txt"
           (cd "$dir" && sha256sum -c checksums.txt)
