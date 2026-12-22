@@ -160,7 +160,6 @@ Commands need the `issue_comment` trigger. [Comment commands](docs/comment-comma
 - Unresolved findings count toward the merge risk, and so do pull request comments.
 - Drafts wait until they're marked ready.
 - Pull requests over 200 files or 300,000 characters of diff are too large to review. Split them up.
-- Lockfiles are left out of the diff.
 
 ## Callouts 
 
