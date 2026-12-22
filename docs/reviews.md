@@ -50,7 +50,7 @@ flowchart TD
 
 ### Limits
 
-- Pull requests have no size limit. On a very large one, the reviewer reads the riskiest code first and lists what it didn't read. That review counts as incomplete, so its merge risk is at least medium.
+- Pull requests have no size limit. On a very large one, the reviewer reads the riskiest code first and lists what it didn't read. That review counts as incomplete: its headline starts with `[incomplete]` and its merge risk is at least medium.
 - Each review stops at 15 minutes. Redline sends a wrap-up reminder at 10 minutes and requires submission from 13 minutes.
 
 ## Gate merges with branch protection

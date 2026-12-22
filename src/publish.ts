@@ -58,7 +58,7 @@ main(async () => {
   const nitpicks = report.nitpicks.length === 0 ? "" : `<details>\n<summary>Nitpicks (${report.nitpicks.length})</summary>\n\n${list(report.nitpicks)}\n\n</details>`;
   const body = (...extra: string[]) => [
     marker,
-    `## ${headline[report.mergeRisk.level]}`,
+    `## ${incomplete ? "[incomplete] " : ""}${headline[report.mergeRisk.level]}`,
     `**${label[report.mergeRisk.level]} merge risk.** ${safeText(report.mergeRisk.reason)}`,
     table,
     stillOpen,
