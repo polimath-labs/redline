@@ -64,14 +64,14 @@ jobs:
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           if ! git diff --quiet package.json; then
-            git commit -m "redline@$VERSION" package.json
+            git commit -m "Release v$VERSION" package.json
           fi
           git tag -a "v$VERSION" -m "Release v$VERSION"
           git push --atomic origin HEAD:main "v$VERSION"
           gh release create "v$VERSION" \
             dist/redline.mjs \
             dist/checksums.txt \
-            --title "redline@$VERSION" --generate-notes
+            --title "v$VERSION" --generate-notes
           git tag -fa "v$MAJOR" -m "Release v$MAJOR" "v$VERSION"
           git push --force origin "refs/tags/v$MAJOR"
           git tag -fa "latest" -m "Latest release (v$VERSION)" "v$VERSION"
