@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Semver level to bump (for major releases, set version in package.json first)
+        description: Semver level to bump
         required: true
         type: choice
-        default: minor
+        default: patch
         options:
-          - minor
           - patch
+          - minor
 
 permissions:
   contents: write
