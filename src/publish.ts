@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { api, command, commentSchema, log, main, pages, pullSchema, safeText, stateDir } from "./github";
@@ -17,7 +18,13 @@ const explain = (finding: Finding) => `${safeText(finding.problem)}\n\n**Fix.** 
 
 main(async () => {
   const context = readJson(join(stateDir, "context.json"), contextSchema);
-  const report = validateReview(readJson(join(stateDir, "review.json"), Schema.Unknown), context);
+  const reviewPath = join(stateDir, "review.json");
+  // Publish also runs after a failed Setup or Review step, which already reported the error.
+  if (!existsSync(reviewPath)) {
+    log("Nothing to publish: the review didn't finish.");
+    return;
+  }
+  const report = validateReview(readJson(reviewPath, Schema.Unknown), context);
   const endpoint = `repos/${context.repository}/pulls/${context.pr}`;
   const pull = await api([endpoint], pullSchema);
   if (pull.state !== "open" || pull.draft || pull.head.sha !== context.head) {
