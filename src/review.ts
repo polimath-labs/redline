@@ -5,12 +5,9 @@ import { homeDir, inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
 import { resolveSandboxImage, startSandbox, stopSandbox } from "./sandbox";
-import { contextSchema, readJson } from "./schema";
+import { contextSchema, parseTimeout, readJson } from "./schema";
 import { glob, grep, read, shell, submitReview } from "./tools";
 
-const wrapUpMinutes = 10;
-const submitMinutes = 13;
-const hardLimitMinutes = 15;
 const recoverySteps = 5;
 
 const providerOptions = {
@@ -33,12 +30,17 @@ export async function review(): Promise<void> {
     const modelSpec = process.env.MODEL;
     if (!modelSpec) throw new Error("No model set. Set the model input in provider/model format.");
     const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
+    const configuredTimeout = parseTimeout(process.env.TIMEOUT);
+    const timeoutMinutes = context.timeout ?? configuredTimeout;
+    const wrapUpMinutes = Math.max(timeoutMinutes - 5, timeoutMinutes * (2 / 3));
+    const submitMinutes = Math.max(timeoutMinutes - 2, timeoutMinutes * 0.85);
     const start = Date.now();
     const sandboxImage = resolveSandboxImage(process.env.SANDBOX_IMAGE, Boolean(process.env.REDLINE_SETUP?.trim()));
-    const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir);
+    const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir, timeoutMinutes);
 
     const userPrompt = [
       `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
+      `You have up to ${timeoutMinutes} minutes. Plan your work around that limit.`,
       readAttachment("instructions.md", "Team review rules from base branch"),
       readAttachment("request.md", "Maintainer review request"),
     ]
@@ -58,7 +60,7 @@ export async function review(): Promise<void> {
     let lastStepMessages: ModelMessage[] = initialMessages;
     let wrapUpSent = false;
     let submitSent = false;
-    const abortSignal = AbortSignal.timeout(hardLimitMinutes * 60_000);
+    const abortSignal = AbortSignal.timeout(timeoutMinutes * 60_000);
 
     try {
       const first = await generateText({
@@ -71,7 +73,7 @@ export async function review(): Promise<void> {
         abortSignal,
         prepareStep: ({ messages }) => {
           const minutes = (Date.now() - start) / 60_000;
-          const clock = `${minutes.toFixed(1)} min elapsed (limit ${hardLimitMinutes} min)`;
+          const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
           if (minutes >= submitMinutes && !submitSent) {
             submitSent = true;
             wrapUpSent = true;

@@ -3,7 +3,21 @@ import { Schema } from "effect";
 
 const text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
 const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+const timeoutMinutesSchema = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(60));
 const sha = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/));
+
+export function parseTimeout(raw?: string): number {
+  const value = raw?.trim() ?? "";
+  if (!value) return 15;
+  if (/^\d+$/.test(value)) {
+    try {
+      return Schema.decodeUnknownSync(timeoutMinutesSchema)(Number(value));
+    } catch {
+      // Fall through to the readable error below.
+    }
+  }
+  throw new Error(`Invalid timeout "${raw}". Use a whole number of minutes (1 to 60).`);
+}
 
 export const reviewSchema = Schema.Struct({
   status: Schema.Literals(["complete", "incomplete"]),
@@ -37,6 +51,7 @@ export const triggerSchema = Schema.Struct({
   baseRef: Schema.String,
   manual: Schema.Boolean,
   full: Schema.Boolean,
+  timeout: Schema.optional(timeoutMinutesSchema),
   instructions: Schema.String,
 });
 
@@ -62,6 +77,7 @@ export const previousSchema = Schema.Struct({
 export const contextSchema = Schema.Struct({
   ...runSchema.fields,
   mode: Schema.Literals(["full", "incremental", "revisit"]),
+  timeout: Schema.optional(timeoutMinutesSchema),
   since: Schema.NullOr(sha),
   baseRef: Schema.String,
   patchId: Schema.optional(Schema.String),

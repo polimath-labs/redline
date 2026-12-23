@@ -31,14 +31,39 @@ function react(id: number, content: "eyes" | "confused") {
   }
 }
 
-// "/redline review [--full] [instructions]" at the very start of a comment.
+// "/redline review [--full] [--timeout=<1-60>] [instructions]" at the very start of a comment.
 function parse(body: string) {
   const match = /^\/redline review(?=\s|$)([\s\S]*)$/.exec(body);
   if (!match) return undefined;
-  const rest = (match[1] ?? "").trim();
-  const full = /^--full(?=\s|$)/.test(rest);
-  const instructions = (full ? rest.slice(6) : rest).trim().replaceAll("\r\n", "\n");
-  return { full, instructions, valid: !instructions.startsWith("--") && instructions.length <= 4000 };
+  let rest = (match[1] ?? "").trim();
+  let full = false;
+  let timeout: number | undefined;
+  let valid = true;
+
+  while (rest.startsWith("--")) {
+    if (!full && /^--full(?=\s|$)/.test(rest)) {
+      full = true;
+      rest = rest.slice(6).trim();
+      continue;
+    }
+    const timeoutMatch = /^--timeout(?:=|[ \t]+)(\S+)(?=\s|$)/.exec(rest);
+    if (timeout === undefined && timeoutMatch) {
+      const value = timeoutMatch[1] ?? "";
+      const minutes = /^\d+$/.test(value) ? Number(value) : 0;
+      if (minutes < 1 || minutes > 60) {
+        valid = false;
+        break;
+      }
+      timeout = minutes;
+      rest = rest.slice(timeoutMatch[0].length).trim();
+      continue;
+    }
+    valid = false;
+    break;
+  }
+
+  const instructions = rest.replaceAll("\r\n", "\n");
+  return { full, timeout, instructions, valid: valid && instructions.length <= 4000 };
 }
 
 function check(pull: Pull) {
@@ -53,7 +78,7 @@ const name = process.env.GITHUB_EVENT_NAME;
 const event: unknown = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8"));
 const action = text(get(event, "action"));
 let number = 0;
-let request = { manual: false, full: false, instructions: "" };
+let request: { manual: boolean; full: boolean; timeout?: number; instructions: string } = { manual: false, full: false, instructions: "" };
 let commentId = 0;
 
 if (name === "pull_request") {
@@ -77,10 +102,15 @@ if (name === "pull_request") {
   commentId = id;
   if (!command.valid) {
     react(commentId, "confused");
-    stop("Unsupported command. Use /redline review, optionally --full, then instructions under 4,000 characters.");
+    stop("Unsupported command. Use /redline review, optionally --full or --timeout=<1-60>, then instructions under 4,000 characters.");
   }
   number = count(get(event, "issue", "number"));
-  request = { manual: true, full: command.full, instructions: command.instructions };
+  request = {
+    manual: true,
+    full: command.full,
+    ...(command.timeout !== undefined ? { timeout: command.timeout } : {}),
+    instructions: command.instructions,
+  };
 } else {
   stop(`Redline doesn't handle ${name} events.`);
 }

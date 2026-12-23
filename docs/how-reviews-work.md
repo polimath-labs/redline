@@ -16,7 +16,7 @@ A clean pull request gets "Good to merge" and no findings. If GitHub rejects inl
 
 ### Inline threads and rechecks
 
-Each finding opens an inline review thread on the pull request. On later runs, Redline rechecks every unresolved thread it opened. Once the code fixes a finding, Redline marks it fixed and resolves the thread after the new review posts.
+Each finding opens an inline review thread on the pull request. On later runs, Redline rechecks every unresolved thread it opened. Once the code fixes a finding, Redline marks it fixed, and resolves the thread automatically when the workflow has `contents: write`. Use `contents: read` if you prefer to resolve fixed threads yourself.
 
 Resolve a thread yourself to dismiss a finding. Unresolved findings count toward the pull request's merge risk.
 
@@ -51,7 +51,7 @@ flowchart TD
 ### Limits
 
 - Pull requests have no size limit. The reviewer maps the changed files, skims generated bulk, and prioritizes the riskiest code. If code that needed review goes unread before time runs out, the review is marked `[incomplete]`, lists what's left, and gets at least medium merge risk.
-- Each review stops at 15 minutes. Redline sends a wrap-up reminder at 10 minutes and requires submission from 13 minutes.
+- Reviews stop at `timeout` minutes (`1` to `60`, `15` by default). Redline sends wrap-up and submit reminders before the cutoff (at 10 and 13 minutes for the default 15). Pass `--timeout=<1-60>` to `/redline review` to override the limit for one run.
 
 ## Gate merges with branch protection
 
