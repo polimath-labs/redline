@@ -31,6 +31,7 @@ node dist/redline.mjs <resolve|collect|setup|review|publish>
 | `GH_TOKEN` | `resolve`, `collect`, `publish` | required in CI | Token for `gh api`, unset during `setup` and `review`. |
 | `FAIL_ON` | `collect` | `high` | Merge risk threshold: `high`, `medium`, or `never`. |
 | `MODEL` | `review` | required | Model in `provider/model` format. |
+| `TIMEOUT` | `review` | `15` | Review timeout in minutes (`1` to `1440`), or `off` to disable it. Ignored on manual `/redline review` runs. |
 | `REDLINE_SETUP` | `setup`, `review` | empty | Shell command to run inside the sandbox before `review`. |
 | `SANDBOX_IMAGE` | `setup`, `review` | empty | Docker image for the opt-in networkless read-only `shell` tool. Defaults to `ghcr.io/polimath-labs/redline-sandbox` when `REDLINE_SETUP` is set. |
 | Provider key, such as `OPENCODE_API_KEY` | `review` | required for chosen provider | Direct provider credential. See [models.md](models.md). |

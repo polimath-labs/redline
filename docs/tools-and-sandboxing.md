@@ -6,7 +6,7 @@ The reviewer works through these tools:
 | --- | --- | --- |
 | `read`, `glob`, `grep` | Always | Read and search the repository and `/review/` inputs |
 | `shell` | When `sandbox_image` or `setup` is set and Docker starts | Runs shell commands in a networkless, read-only container |
-| `submit_review` | Always | Submits the review. At 13 minutes, Redline sends a reminder to stop investigating and submit |
+| `submit_review` | Always | Submits the review. On timed runs, Redline sends wrap-up and submit reminders before the timeout |
 
 ## When the sandbox turns on
 
@@ -92,7 +92,7 @@ If Docker is unavailable or fails to start during `review`, Redline logs a notic
 | `docker info` fails within 10s, such as on GitHub-hosted macOS runners | No `shell`, Redline logs a notice |
 | `docker run`, including the image pull, takes over 120s or fails | No `shell`, Redline logs a notice |
 | The container starts | `shell` is available |
-| The review reaches 13 minutes | Redline reminds the agent to stop investigating and call `submit_review` |
+| A timed review nears `timeout` | Redline reminds the agent to stop investigating and call `submit_review` |
 
 ### What the container sees
 

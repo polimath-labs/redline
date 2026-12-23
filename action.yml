@@ -12,6 +12,10 @@ inputs:
     description: Fail the run at this merge risk or above. One of high, medium or never.
     required: false
     default: high
+  timeout:
+    description: Review timeout in minutes (1 to 1440), or off to disable it.
+    required: false
+    default: "15"
   setup:
     description: Optional shell command to install tools and repo dependencies inside the sandbox before the review.
     required: false
@@ -119,6 +123,7 @@ runs:
       shell: bash
       env:
         MODEL: ${{ inputs.model }}
+        TIMEOUT: ${{ inputs.timeout }}
         PR_NUMBER: ${{ steps.resolve.outputs.pr }}
         REDLINE_DIR: ${{ runner.temp }}/redline
         SANDBOX_IMAGE: ${{ inputs.sandbox_image }}

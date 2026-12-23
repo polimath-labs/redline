@@ -171,7 +171,7 @@ export function startSandbox(image: string, repoRoot: string, inputDir: string, 
         "/repo",
         image,
         "sleep",
-        "1200",
+        "86400",
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 },
     ).trim();

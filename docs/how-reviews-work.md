@@ -51,7 +51,7 @@ flowchart TD
 ### Limits
 
 - Pull requests have no size limit. The reviewer maps the changed files, skims generated bulk, and prioritizes the riskiest code. If code that needed review goes unread before time runs out, the review is marked `[incomplete]`, lists what's left, and gets at least medium merge risk.
-- Each review stops at 15 minutes. Redline sends a wrap-up reminder at 10 minutes and requires submission from 13 minutes.
+- Automatic reviews stop at `timeout` minutes (15 by default). Redline sends wrap-up and submit reminders before the cutoff (at 10 and 13 minutes for the default 15). Set `timeout: off` to disable the limit, or trigger `/redline review` manually, which runs with no timeout (bounded only by your GitHub Actions job `timeout-minutes`).
 
 ## Gate merges with branch protection
 

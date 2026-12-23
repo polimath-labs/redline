@@ -90,7 +90,7 @@ Each provider reads its usual environment variable. Pick a model that supports t
 
 See [Models and keys](docs/models.md) for every provider, custom OpenAI-compatible endpoints, and switching models with a repository variable.
 
-We recommend using Redline with its own key and with a spending limit. Each review is one agent session, capped at 15 minutes.
+We recommend using Redline with its own key and with a spending limit. Each review is one agent session, capped at 15 minutes by default (configurable with `timeout`, or disabled on `/redline review`).
 
 ## Review status
 
@@ -117,6 +117,7 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 | --------------- | --------------------------- | -------------------------------------------------------------------------------------------------- |
 | `model`         | required                    | Model in `provider/model` format.                                                                  |
 | `fail_on`       | `high`                      | Fail the run at this merge risk or above: `high`, `medium` or `never`.                             |
+| `timeout`       | `15`                        | Review timeout in minutes (`1` to `1440`), or `off` to disable it. Manual `/redline review` runs have no timeout. |
 | `setup`         | empty                       | Shell command that installs tools and dependencies inside the sandbox before the review.            |
 | `sandbox_image` | empty                       | Docker image for the networkless read-only `shell` tool. Defaults to Redline's image when `setup` is set. |
 

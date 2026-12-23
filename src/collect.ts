@@ -332,6 +332,7 @@ main(async () => {
   writeJson(stateDir, "context.json", {
     ...run,
     mode,
+    manual: trigger.manual,
     since: mode === "incremental" ? since : null,
     baseRef: trigger.baseRef,
     patchId: currentPatch || undefined,
