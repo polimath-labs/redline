@@ -49,6 +49,7 @@ function hasDocker(): boolean {
 
 export function resolveSandboxImage(image?: string, hasSetup = false): string {
   const trimmed = image?.trim() ?? "";
+  if (trimmed.toLowerCase() === "default") return DEFAULT_SANDBOX_IMAGE;
   if (trimmed) return trimmed;
   return hasSetup ? DEFAULT_SANDBOX_IMAGE : "";
 }
@@ -115,13 +116,15 @@ export async function setup(): Promise<void> {
 
 // Starts one networkless, read-only container per review and returns its id.
 // Harness state ($REDLINE_DIR/state) is never mounted.
-export function startSandbox(image: string, repoRoot: string, inputDir: string, sandboxHomeDir: string): string | undefined {
+export function startSandbox(image: string, repoRoot: string, inputDir: string, sandboxHomeDir: string, timeoutMinutes = 15): string | undefined {
   if (!image) return undefined;
 
   if (!hasDocker()) {
     log("Docker is unavailable on this runner. Continuing with read, glob, and grep tools only.");
     return undefined;
   }
+
+  const keepaliveSeconds = (timeoutMinutes + 5) * 60;
 
   try {
     mkdirSync(sandboxHomeDir, { recursive: true });
@@ -171,7 +174,7 @@ export function startSandbox(image: string, repoRoot: string, inputDir: string, 
         "/repo",
         image,
         "sleep",
-        "86400",
+        String(keepaliveSeconds),
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 },
     ).trim();

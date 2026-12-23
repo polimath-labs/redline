@@ -332,7 +332,7 @@ main(async () => {
   writeJson(stateDir, "context.json", {
     ...run,
     mode,
-    manual: trigger.manual,
+    ...(trigger.timeout !== undefined ? { timeout: trigger.timeout } : {}),
     since: mode === "incremental" ? since : null,
     baseRef: trigger.baseRef,
     patchId: currentPatch || undefined,

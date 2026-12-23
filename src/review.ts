@@ -31,18 +31,16 @@ export async function review(): Promise<void> {
     if (!modelSpec) throw new Error("No model set. Set the model input in provider/model format.");
     const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
     const configuredTimeout = parseTimeout(process.env.TIMEOUT);
-    const timeoutMinutes = context.manual ? null : configuredTimeout;
-    const wrapUpMinutes = timeoutMinutes !== null ? Math.max(timeoutMinutes - 5, timeoutMinutes * (2 / 3)) : null;
-    const submitMinutes = timeoutMinutes !== null ? Math.max(timeoutMinutes - 2, timeoutMinutes * 0.85) : null;
+    const timeoutMinutes = context.timeout ?? configuredTimeout;
+    const wrapUpMinutes = Math.max(timeoutMinutes - 5, timeoutMinutes * (2 / 3));
+    const submitMinutes = Math.max(timeoutMinutes - 2, timeoutMinutes * 0.85);
     const start = Date.now();
     const sandboxImage = resolveSandboxImage(process.env.SANDBOX_IMAGE, Boolean(process.env.REDLINE_SETUP?.trim()));
-    const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir);
+    const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir, timeoutMinutes);
 
     const userPrompt = [
       `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
-      timeoutMinutes !== null
-        ? `You have up to ${timeoutMinutes} minutes. Plan your work around that limit.`
-        : "There is no review timeout. Take the time you need to finish.",
+      `You have up to ${timeoutMinutes} minutes. Plan your work around that limit.`,
       readAttachment("instructions.md", "Team review rules from base branch"),
       readAttachment("request.md", "Maintainer review request"),
     ]
@@ -62,7 +60,7 @@ export async function review(): Promise<void> {
     let lastStepMessages: ModelMessage[] = initialMessages;
     let wrapUpSent = false;
     let submitSent = false;
-    const abortSignal = timeoutMinutes !== null ? AbortSignal.timeout(timeoutMinutes * 60_000) : undefined;
+    const abortSignal = AbortSignal.timeout(timeoutMinutes * 60_000);
 
     try {
       const first = await generateText({
@@ -74,32 +72,30 @@ export async function review(): Promise<void> {
         stopWhen: () => existsSync(reviewPath),
         abortSignal,
         prepareStep: ({ messages }) => {
-          if (timeoutMinutes !== null && wrapUpMinutes !== null && submitMinutes !== null) {
-            const minutes = (Date.now() - start) / 60_000;
-            const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
-            if (minutes >= submitMinutes && !submitSent) {
-              submitSent = true;
-              wrapUpSent = true;
-              lastStepMessages = [
-                ...messages,
-                {
-                  role: "user",
-                  content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
-                },
-              ];
-              return { messages: lastStepMessages };
-            }
-            if (minutes >= wrapUpMinutes && !wrapUpSent) {
-              wrapUpSent = true;
-              lastStepMessages = [
-                ...messages,
-                {
-                  role: "user",
-                  content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
-                },
-              ];
-              return { messages: lastStepMessages };
-            }
+          const minutes = (Date.now() - start) / 60_000;
+          const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
+          if (minutes >= submitMinutes && !submitSent) {
+            submitSent = true;
+            wrapUpSent = true;
+            lastStepMessages = [
+              ...messages,
+              {
+                role: "user",
+                content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
+              },
+            ];
+            return { messages: lastStepMessages };
+          }
+          if (minutes >= wrapUpMinutes && !wrapUpSent) {
+            wrapUpSent = true;
+            lastStepMessages = [
+              ...messages,
+              {
+                role: "user",
+                content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
+              },
+            ];
+            return { messages: lastStepMessages };
           }
           lastStepMessages = messages;
           return undefined;
@@ -110,7 +106,7 @@ export async function review(): Promise<void> {
       let inputTokens = first.totalUsage.inputTokens ?? 0;
       let outputTokens = first.totalUsage.outputTokens ?? 0;
 
-      if (!existsSync(reviewPath) && !abortSignal?.aborted) {
+      if (!existsSync(reviewPath) && !abortSignal.aborted) {
         log("Agent stopped without calling submit_review. Sending one final submission reminder.");
         const recovery = await generateText({
           model,

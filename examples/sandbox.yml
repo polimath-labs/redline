@@ -31,4 +31,4 @@ jobs:
         with:
           # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
           model: ${{ vars.REDLINE_MODEL }}
-          sandbox_image: ghcr.io/polimath-labs/redline-sandbox
+          sandbox_image: default

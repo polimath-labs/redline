@@ -6,7 +6,7 @@ The reviewer works through these tools:
 | --- | --- | --- |
 | `read`, `glob`, `grep` | Always | Read and search the repository and `/review/` inputs |
 | `shell` | When `sandbox_image` or `setup` is set and Docker starts | Runs shell commands in a networkless, read-only container |
-| `submit_review` | Always | Submits the review. On timed runs, Redline sends wrap-up and submit reminders before the timeout |
+| `submit_review` | Always | Submits the review. Redline sends wrap-up and submit reminders before `timeout` |
 
 ## When the sandbox turns on
 
@@ -16,8 +16,8 @@ The sandbox is off by default. Set `sandbox_image`, `setup`, or both to turn it 
 | --- | --- | --- |
 | empty | empty | Off. The agent uses `read`, `glob`, and `grep` only. |
 | empty | set | On with `ghcr.io/polimath-labs/redline-sandbox`. `setup` runs inside it. |
-| set | empty | On with that image. |
-| set | set | On with that image. `setup` runs inside it. |
+| `default` | empty or set | On with `ghcr.io/polimath-labs/redline-sandbox`. |
+| image name | empty or set | On with that image. |
 
 ## Official sandbox image
 
@@ -27,7 +27,7 @@ Redline publishes a lightweight multi-arch image (`amd64` and `arm64`) at `ghcr.
 - Includes `git`, `python3`, `ripgrep` (`rg`), `jq`, `curl`, `ca-certificates`, `unzip`, and standard Unix tools.
 - Defines user `redline` (UID `1001`) with home directory `/home/redline`.
 
-To enable `shell` with no `setup` step, copy [`examples/sandbox.yml`](../examples/sandbox.yml):
+To enable `shell` with no `setup` step, set `sandbox_image: default` as in [`examples/sandbox.yml`](../examples/sandbox.yml):
 
 ```yaml
       - uses: polimath-labs/redline@latest
@@ -35,7 +35,7 @@ To enable `shell` with no `setup` step, copy [`examples/sandbox.yml`](../example
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
           model: ${{ vars.REDLINE_MODEL }}
-          sandbox_image: ghcr.io/polimath-labs/redline-sandbox
+          sandbox_image: default
 ```
 
 ## Install tools and dependencies with `setup`
@@ -92,7 +92,7 @@ If Docker is unavailable or fails to start during `review`, Redline logs a notic
 | `docker info` fails within 10s, such as on GitHub-hosted macOS runners | No `shell`, Redline logs a notice |
 | `docker run`, including the image pull, takes over 120s or fails | No `shell`, Redline logs a notice |
 | The container starts | `shell` is available |
-| A timed review nears `timeout` | Redline reminds the agent to stop investigating and call `submit_review` |
+| A review nears `timeout` | Redline reminds the agent to stop investigating and call `submit_review` |
 
 ### What the container sees
 
@@ -113,7 +113,7 @@ Copy a ready-made workflow from [`examples/`](../examples/), or pick an image th
 
 | Stack | `sandbox_image` | `setup` | Example |
 | --- | --- | --- | --- |
-| CLI tools only | `ghcr.io/polimath-labs/redline-sandbox` | none | [`examples/sandbox.yml`](../examples/sandbox.yml) |
+| CLI tools only | `default` (`redline-sandbox`) | none | [`examples/sandbox.yml`](../examples/sandbox.yml) |
 | Bun and TypeScript | default (`redline-sandbox`) | Install `bun` and run `bun install --frozen-lockfile --ignore-scripts` | [`examples/bun.yml`](../examples/bun.yml) |
 | Python with `uv` | default (`redline-sandbox`) | Install `uv` and run `uv sync --frozen --no-install-project` | [`examples/python.yml`](../examples/python.yml) |
 | Node.js | `node:24-bookworm` | `npm ci --ignore-scripts` | [`examples/node.yml`](../examples/node.yml) |

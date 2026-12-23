@@ -87,14 +87,16 @@ Start a pull request comment with `/redline review`:
 /redline review
 /redline review Check the timeout handling again.
 /redline review --full
-/redline review --full Focus on the migration.
+/redline review --timeout=45
+/redline review --full --timeout=60 Focus on the migration.
 ```
 
 | Form | Behavior |
 | --- | --- |
 | `/redline review` | Reviews commits since the last posted review, or revisits the PR when there are no new commits. |
 | `/redline review --full` | Ignores the last review checkpoint and reviews the whole PR against its base branch. |
+| `/redline review --timeout=<1-60>` | Overrides the workflow `timeout` for this run, in minutes (1 to 60). Also accepts `--timeout <1-60>`. |
 | `/redline review [instructions]` | Writes up to 4,000 characters of focus text to `/review/request.md`. Adds focus on top of team rules and never replaces them. |
-| `/redline review --full [instructions]` | Runs a full review with the given focus instructions. |
+| `/redline review --full --timeout=60 [instructions]` | Combines flags in any order with focus instructions. |
 
-Redline checks the commenter's repository permission through the GitHub API. Only human accounts with write, maintain, or admin access can trigger a review. Redline reacts with 👀 when it accepts a command. It reacts with 😕 when it declines one, such as an unknown flag, or a draft, closed or fork pull request. An unknown flag stops the run. Redline ignores edited comments. Manual `/redline review` runs have no review timeout and run until finished (bounded only by the GitHub Actions job timeout).
+Redline checks the commenter's repository permission through the GitHub API. Only human accounts with write, maintain, or admin access can trigger a review. Redline reacts with 👀 when it accepts a command. It reacts with 😕 when it declines one, such as an unknown flag, an invalid `--timeout`, or a draft, closed or fork pull request. An invalid command stops the run. Redline ignores edited comments.

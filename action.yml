@@ -13,7 +13,7 @@ inputs:
     required: false
     default: high
   timeout:
-    description: Review timeout in minutes (1 to 1440), or off to disable it.
+    description: Review timeout in minutes (1 to 60).
     required: false
     default: "15"
   setup:
@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   sandbox_image:
-    description: Optional Docker image to enable the networkless read-only shell tool (defaults to ghcr.io/polimath-labs/redline-sandbox when setup is set).
+    description: Optional Docker image for the networkless read-only shell tool. Use default for Redline's image (automatic when setup is set).
     required: false
     default: ""
 
