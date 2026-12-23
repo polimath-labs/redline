@@ -93,14 +93,16 @@ main(async () => {
     log(`Posted ${report.mergeRisk.level}-risk ${context.mode} review on PR #${context.pr} with findings in the summary.`);
   }
   // Resolve threads only after the review posted, so a failed run leaves every finding open.
+  let resolvedCount = 0;
   for (const finding of earlier(true)) {
     try {
       command("gh", ["api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }", "-f", `id=${finding.thread}`]);
+      resolvedCount++;
     } catch (error) {
       log(`Couldn't resolve the thread for "${safeText(finding.title)}": ${errorMessage(error)}`);
     }
   }
-  if (earlier(true).length > 0) log(`Resolved ${earlier(true).length} fixed findings.`);
+  if (resolvedCount > 0) log(`Resolved ${resolvedCount} fixed findings.`);
   if (rank[report.mergeRisk.level] >= rank[context.failOn]) {
     console.log(`::error::Redline found ${report.mergeRisk.level} merge risk. See the review on PR #${context.pr}.`);
     process.exitCode = 1;
