@@ -16,7 +16,7 @@ A clean pull request gets "Good to merge" and no findings. If GitHub rejects inl
 
 ### Inline threads and rechecks
 
-Each finding opens an inline review thread on the pull request. On later runs, Redline rechecks every unresolved thread it opened. Once the code fixes a finding, Redline marks it fixed and resolves the thread after the new review posts (requires `contents: write` in your workflow).
+Each finding opens an inline review thread on the pull request. On later runs, Redline rechecks every unresolved thread it opened. Once the code fixes a finding, Redline marks it fixed, and resolves the thread automatically when the workflow has `contents: write`. Use `contents: read` if you prefer to resolve fixed threads yourself.
 
 Resolve a thread yourself to dismiss a finding. Unresolved findings count toward the pull request's merge risk.
 
