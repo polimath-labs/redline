@@ -37,7 +37,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, closed]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
@@ -56,7 +56,7 @@ jobs:
           model: ${{ vars.REDLINE_MODEL }}
 ```
 
-You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: read` to check out the code.
+You can now open a pull request, and `github-actions[bot]` posts the review a few minutes later. The workflow needs `pull-requests: write` to post reviews, and `contents: write` to check out the code and resolve fixed review threads (use `contents: read` if you prefer to resolve threads yourself).
 
 Redline runs on any Linux or macOS runner with Node.js, including GitHub-hosted `ubuntu-latest` and `ubuntu-24.04-arm`, Blacksmith, Depot, and self-hosted runners.
 
@@ -124,7 +124,7 @@ A high risk fails the run after the review posts, so the pull request shows a fa
 
 - [Workflow examples](examples/)
 - [Models and keys](docs/models.md)
-- [Reviews](docs/reviews.md)
+- [How reviews work](docs/how-reviews-work.md)
 - [Comment commands](docs/comment-commands.md)
 - [Shell and sandboxes](docs/tools-and-sandboxing.md)
 - [CLI](docs/cli.md)
@@ -159,7 +159,7 @@ Commands need the `issue_comment` trigger. [Comment commands](docs/comment-comma
 - Each finding is an inline comment thread. Later reviews recheck the unresolved ones, and resolve a thread once its finding is fixed. Resolve a thread yourself to dismiss a finding.
 - Unresolved findings count toward the merge risk, and so do pull request comments.
 - Drafts wait until they're marked ready.
-- On a very large pull request, the review covers the riskiest code first and lists what it didn't read.
+- The reviewer maps the changes, focuses on real code, and marks the review `[incomplete]` only if code that needed review went unread.
 
 ## Callouts 
 

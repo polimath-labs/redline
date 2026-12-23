@@ -1,3 +1,4 @@
+# Fetches locked Cargo crates in rust:1-slim so the reviewer can run offline cargo checks.
 name: redline
 
 on:
@@ -7,7 +8,7 @@ on:
     types: [created]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:

@@ -1,4 +1,4 @@
-# Reviews
+# How reviews work
 
 What a review contains, when Redline runs or skips one, and how to gate merges on it.
 
@@ -50,7 +50,7 @@ flowchart TD
 
 ### Limits
 
-- Pull requests have no size limit. On a very large one, the reviewer reads the riskiest code first and lists what it didn't read. That review counts as incomplete: its headline starts with `[incomplete]` and its merge risk is at least medium.
+- Pull requests have no size limit. The reviewer maps the changed files, skims generated bulk, and prioritizes the riskiest code. If code that needed review goes unread before time runs out, the review is marked `[incomplete]`, lists what's left, and gets at least medium merge risk.
 - Each review stops at 15 minutes. Redline sends a wrap-up reminder at 10 minutes and requires submission from 13 minutes.
 
 ## Gate merges with branch protection

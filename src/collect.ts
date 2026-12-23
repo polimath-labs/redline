@@ -184,6 +184,45 @@ function writeJson(dir: string, name: string, value: unknown) {
   writeFileSync(join(dir, name), JSON.stringify(value, null, 2));
 }
 
+function diffSummary(diff: string, paths: string[]) {
+  if (!diff) return paths;
+  const raw = diff.split("\n");
+  const total = diff.endsWith("\n") ? raw.length - 1 : raw.length;
+  const sections: Array<{ path: string; start: number; end: number; additions: number; deletions: number; binary: boolean }> = [];
+  let current: (typeof sections)[number] | undefined;
+  let header = false;
+
+  for (let i = 0; i < total; i++) {
+    const line = raw[i] ?? "";
+    if (line.startsWith("diff --git ")) {
+      if (current) current.end = i;
+      const body = line.slice("diff --git ".length);
+      const mid = Math.floor((body.length - 1) / 2);
+      const fallback = body.startsWith("a/") && body.slice(mid, mid + 3) === " b/" ? body.slice(mid + 3) : body;
+      current = { path: fallback, start: i + 1, end: total, additions: 0, deletions: 0, binary: false };
+      sections.push(current);
+      header = true;
+      continue;
+    }
+    if (!current) continue;
+    if (header) {
+      if (line.startsWith("@@ ")) header = false;
+      else if (line.startsWith("rename to ")) current.path = line.slice("rename to ".length);
+      else if (line.startsWith("+++ b/")) current.path = line.slice(6).replace(/\t$/, "");
+      else if (line.startsWith("Binary files ") || line === "GIT binary patch") current.binary = true;
+      continue;
+    }
+    if (line.startsWith("+")) current.additions++;
+    else if (line.startsWith("-")) current.deletions++;
+  }
+
+  return sections.map((section, index) => {
+    const path = sections.length === paths.length ? (paths[index] ?? section.path) : section.path;
+    const stats = section.binary ? "binary" : `+${section.additions} -${section.deletions}`;
+    return `${path} (${stats}, diff lines ${section.start}-${section.end})`;
+  });
+}
+
 function addedLines(diff: string) {
   const added: Record<string, number[]> = {};
   let lines: number[] = [];
@@ -313,7 +352,7 @@ main(async () => {
     description: pull.body,
     review: { mode, reason, since: mode === "incremental" ? since : null, mergeBase },
     ...(stack ? { stack } : {}),
-    files,
+    files: diffSummary(diff, files),
     previousFindings: threads.open.map(toPromptFinding),
     closedFindings: threads.closed.map(toPromptFinding),
     conversation,

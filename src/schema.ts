@@ -97,6 +97,9 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
   if (report.status === "incomplete" && report.gaps.length === 0) {
     errors.push("An incomplete review must list the changed code it didn't read in gaps.");
   }
+  if (report.status === "complete" && report.gaps.length > 0) {
+    errors.push("A complete review must leave gaps empty. Drop skipped bulk files from gaps, or set status to incomplete.");
+  }
 
   const seen = new Set<string>();
   for (const finding of report.findings) {

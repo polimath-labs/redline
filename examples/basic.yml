@@ -1,3 +1,4 @@
+# Default Redline workflow with PR reviews, /redline review commands, and read-only file tools.
 name: redline
 
 on:
@@ -7,7 +8,7 @@ on:
     types: [created]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
@@ -26,6 +27,7 @@ jobs:
     steps:
       - uses: polimath-labs/redline@latest
         env:
+          # Pass keys for every provider you switch between. See docs/models.md.
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
           # Or write the model here, such as opencode-go/deepseek-v4.1-flash.
