@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { Schema } from "effect";
 
 const text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max));
+const reasonMax = 500;
 const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const timeoutMinutesSchema = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(60));
 const sha = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/));
@@ -27,7 +28,7 @@ export const reviewSchema = Schema.Struct({
   nitpicks: Schema.Array(text(250)),
   mergeRisk: Schema.Struct({
     level: Schema.Literals(["low", "medium", "high"]),
-    reason: text(300),
+    reason: text(reasonMax),
   }),
   findings: Schema.Array(Schema.Struct({
     severity: Schema.Literals(["high", "medium", "low"]),
@@ -131,6 +132,24 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
     seen.add(key);
   }
 
+  const prose = [
+    report.mergeRisk.reason,
+    ...report.changes,
+    ...report.checked,
+    ...report.gaps,
+    ...report.nitpicks,
+    ...report.findings.flatMap((finding) => [finding.title, finding.problem, finding.fix]),
+  ].join("\n");
+  for (const finding of context.previous) {
+    // GitHub comment IDs are large integers; small numbers can appear as counts or line numbers.
+    if (finding.id < 10_000) continue;
+    if (prose.replaceAll(finding.url, "").includes(String(finding.id))) {
+      errors.push(
+        `Do not write finding id ${finding.id} in review text. Link it as [${finding.title}](${finding.url}) or refer to it by title; ids belong only in previous.`,
+      );
+    }
+  }
+
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
   // Raise merge risk instead of failing the submission.
@@ -145,7 +164,7 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
   const note = ` (Raised to ${level} due to open findings or incomplete coverage.)`;
   const reason =
     level !== report.mergeRisk.level
-      ? `${report.mergeRisk.reason.slice(0, 300 - note.length)}${note}`
+      ? `${report.mergeRisk.reason.slice(0, reasonMax - note.length)}${note}`
       : report.mergeRisk.reason;
   return {
     ...report,

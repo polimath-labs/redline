@@ -339,13 +339,13 @@ main(async () => {
     previous,
     addedLines: addedLines(prDiff),
   });
-  const toPromptFinding = ({ id, severity, title, problem, path, line, replies }: FindingThread) => ({
-    id,
+  const toPromptFinding = ({ severity, title, problem, path, line, url, replies }: FindingThread) => ({
     severity,
     title,
     problem,
     path,
     line,
+    url,
     replies,
   });
   writeJson(inputDir, "pr.json", {
@@ -354,7 +354,7 @@ main(async () => {
     review: { mode, reason, since: mode === "incremental" ? since : null, mergeBase },
     ...(stack ? { stack } : {}),
     files: diffSummary(diff, files),
-    previousFindings: threads.open.map(toPromptFinding),
+    previousFindings: threads.open.map((finding) => ({ id: finding.id, ...toPromptFinding(finding) })),
     closedFindings: threads.closed.map(toPromptFinding),
     conversation,
   });
