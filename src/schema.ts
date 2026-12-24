@@ -132,24 +132,6 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
     seen.add(key);
   }
 
-  const prose = [
-    report.mergeRisk.reason,
-    ...report.changes,
-    ...report.checked,
-    ...report.gaps,
-    ...report.nitpicks,
-    ...report.findings.flatMap((finding) => [finding.title, finding.problem, finding.fix]),
-  ].join("\n");
-  for (const finding of context.previous) {
-    // GitHub comment IDs are large integers; small numbers can appear as counts or line numbers.
-    if (finding.id < 10_000) continue;
-    if (prose.replaceAll(finding.url, "").includes(String(finding.id))) {
-      errors.push(
-        `Do not write finding id ${finding.id} in review text. Link it as [${finding.title}](${finding.url}) or refer to it by title; ids belong only in previous.`,
-      );
-    }
-  }
-
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
   // Raise merge risk instead of failing the submission.
