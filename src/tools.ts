@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { tool } from "ai";
 import { Schema } from "effect";
-import { inputDir } from "./github";
+import { inputDir, runProcess } from "./github";
 import { runInSandbox } from "./sandbox";
 import { type contextSchema, errorMessage, reviewSchema, validateReview } from "./schema";
 
@@ -90,7 +90,8 @@ export const read = tool({
 });
 
 export const glob = tool({
-  description: "List files matching a glob pattern such as **/*.ts or src/**. Accepts repository paths, /repo/..., or /review/....",
+  description:
+    "List files matching a glob pattern such as **/*.ts or src/**. Respects .gitignore in the repository. Accepts repository paths, /repo/..., or /review/....",
   inputSchema: Schema.toStandardJSONSchemaV1(
     Schema.toStandardSchemaV1(
       Schema.Struct({
@@ -99,18 +100,37 @@ export const glob = tool({
       }),
     ),
   ),
-  execute: async ({ pattern, path: subPath }) => {
+  execute: async ({ pattern, path: subPath }, { abortSignal }) => {
     try {
       const { root, prefix, target: base } = resolveReadablePath(subPath);
       if (!statSync(base).isDirectory()) return `Not a directory: ${subPath}`;
       const realRoot = realpathSync(root);
-      const files = globSync(pattern, { cwd: base, exclude: (name) => name === ".git" || name === "node_modules" })
-        .map((entry) => join(base, entry))
-        .filter((full) => existsSync(full) && statSync(full).isFile())
-        .map((full) => realpathSync(full))
-        .filter((real) => inside(realRoot, real))
-        .map((real) => prefix + relative(realRoot, real).split(sep).join("/"))
-        .sort();
+      let candidates: string[];
+      if (root === inputDir) {
+        candidates = globSync(pattern, { cwd: base });
+      } else {
+        const result = await runProcess("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+          cwd: base,
+          timeoutMs: 30_000,
+          maxBuffer: 10 * 1024 * 1024,
+          abortSignal,
+        });
+        if (result.aborted) return "Glob aborted.";
+        if (result.timedOut) return "Glob failed: timed out.";
+        if (result.status !== 0) return `Glob failed: ${result.error?.message ?? result.stderr.trim()}`;
+        const normalized = pattern.replace(/^(?:\.\/)+/, "");
+        candidates = result.stdout.split("\0").filter((entry) => entry && matchesGlob(entry, normalized));
+      }
+      const files = Array.from(
+        new Set(
+          candidates
+            .map((entry) => join(base, entry))
+            .filter((full) => existsSync(full) && statSync(full).isFile())
+            .map((full) => realpathSync(full))
+            .filter((real) => inside(realRoot, real))
+            .map((real) => prefix + relative(realRoot, real).split(sep).join("/")),
+        ),
+      ).sort();
       if (files.length === 0) return "No matching files.";
       const suffix = files.length > MAX_RESULTS ? `\n(showing ${MAX_RESULTS} of ${files.length} files)` : "";
       return files.slice(0, MAX_RESULTS).join("\n") + suffix;
@@ -132,7 +152,7 @@ export const grep = tool({
       }),
     ),
   ),
-  execute: async ({ pattern, path: subPath, ignoreCase }) => {
+  execute: async ({ pattern, path: subPath, ignoreCase }, { abortSignal }) => {
     try {
       const { root, prefix, target } = resolveReadablePath(subPath);
       const scope = relative(realpathSync(root), target) || ".";
@@ -140,7 +160,9 @@ export const grep = tool({
         root === inputDir
           ? ["grep", "--no-index", "-n", "-I", grepRegexFlag, ...(ignoreCase ? ["-i"] : []), "-e", pattern, "--", scope]
           : ["grep", "-n", "-I", grepRegexFlag, "--untracked", ...(ignoreCase ? ["-i"] : []), "-e", pattern, "--", scope];
-      const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, timeout: 30_000 });
+      const result = await runProcess("git", args, { cwd: root, timeoutMs: 30_000, maxBuffer: 10 * 1024 * 1024, abortSignal });
+      if (result.aborted) return "Grep aborted.";
+      if (result.timedOut) return "Grep failed: timed out.";
       // git grep exits 1 when nothing matches.
       if (result.status === 1) return "No matches.";
       if (result.status !== 0) return `Grep failed: ${result.error?.message ?? result.stderr.trim()}`;
@@ -161,7 +183,7 @@ export const grep = tool({
 export function submitReview(context: typeof contextSchema.Type, outputPath: string) {
   return tool({
     description:
-      "Submit the finished review. Use status incomplete only when changed code you needed went unread, and list it in gaps. findings holds new findings only, each on a line the PR adds. previous gives every earlier finding from pr.json a status: fixed only when the current code no longer has the defect, otherwise open.",
+      "Submit the finished review. Use status incomplete only when changed code you needed went unread, and list it in gaps. findings holds new findings only, each on an added line (side RIGHT, default) or a deleted line (side LEFT) when a removal causes the bug. previous gives every earlier finding from pr.json a status: fixed only when the current code no longer has the defect, otherwise open.",
     inputSchema: Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(reviewSchema)),
     execute: async (input) => {
       try {
@@ -186,6 +208,6 @@ export function shell(container: string) {
         }),
       ),
     ),
-    execute: async ({ command, timeoutSeconds }) => runInSandbox(container, command, timeoutSeconds),
+    execute: async ({ command, timeoutSeconds }, { abortSignal }) => runInSandbox(container, command, timeoutSeconds, abortSignal),
   });
 }

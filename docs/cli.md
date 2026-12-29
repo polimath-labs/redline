@@ -4,7 +4,7 @@ GitHub Actions runs the `redline.mjs` Node.js bundle. For `/redline review` in p
 
 ## Bundle CLI
 
-Build `dist/redline.mjs` locally with `bun run build`, then run any subcommand with Node.js:
+Build `dist/redline.mjs` locally with `bun run build`, then run any subcommand with Node.js 22 or later:
 
 ```bash
 node dist/redline.mjs <resolve|collect|setup|review|publish>

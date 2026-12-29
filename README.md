@@ -48,7 +48,7 @@ jobs:
           model: ${{ vars.REDLINE_MODEL }}
 ```
 
-Runs on any Linux or macOS runner with Node.js.
+Runs on any Linux or macOS runner with Node.js 22 or later.
 
 ### Team rules
 

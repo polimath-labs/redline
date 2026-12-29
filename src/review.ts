@@ -9,6 +9,7 @@ import { contextSchema, parseTimeout, readJson } from "./schema";
 import { glob, grep, read, shell, submitReview } from "./tools";
 
 const recoverySteps = 5;
+const recoveryGraceMs = 2 * 60_000;
 
 const providerOptions = {
   anthropic: {
@@ -57,73 +58,88 @@ export async function review(): Promise<void> {
     };
 
     const initialMessages: ModelMessage[] = [{ role: "user", content: userPrompt }];
-    let lastStepMessages: ModelMessage[] = initialMessages;
+    let stepInputMessages: ModelMessage[] = initialMessages;
+    let recoveryMessages: ModelMessage[] = initialMessages;
+    let steps = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
     let wrapUpSent = false;
     let submitSent = false;
-    const abortSignal = AbortSignal.timeout(timeoutMinutes * 60_000);
+    const deadlineMs = timeoutMinutes * 60_000;
+    const firstSignal = AbortSignal.timeout(deadlineMs);
 
     try {
-      const first = await generateText({
-        model,
-        instructions: prompt,
-        messages: initialMessages,
-        tools,
-        providerOptions,
-        stopWhen: () => existsSync(reviewPath),
-        abortSignal,
-        prepareStep: ({ messages }) => {
-          const minutes = (Date.now() - start) / 60_000;
-          const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
-          if (minutes >= submitMinutes && !submitSent) {
-            submitSent = true;
-            wrapUpSent = true;
-            lastStepMessages = [
-              ...messages,
-              {
-                role: "user",
-                content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
-              },
-            ];
-            return { messages: lastStepMessages };
-          }
-          if (minutes >= wrapUpMinutes && !wrapUpSent) {
-            wrapUpSent = true;
-            lastStepMessages = [
-              ...messages,
-              {
-                role: "user",
-                content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
-              },
-            ];
-            return { messages: lastStepMessages };
-          }
-          lastStepMessages = messages;
-          return undefined;
-        },
-      });
+      try {
+        await generateText({
+          model,
+          instructions: prompt,
+          messages: initialMessages,
+          tools,
+          providerOptions,
+          stopWhen: () => existsSync(reviewPath),
+          abortSignal: firstSignal,
+          prepareStep: ({ messages }) => {
+            const minutes = (Date.now() - start) / 60_000;
+            const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
+            if (minutes >= submitMinutes && !submitSent) {
+              submitSent = true;
+              wrapUpSent = true;
+              stepInputMessages = [
+                ...messages,
+                {
+                  role: "user",
+                  content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
+                },
+              ];
+              return { messages: stepInputMessages };
+            }
+            if (minutes >= wrapUpMinutes && !wrapUpSent) {
+              wrapUpSent = true;
+              stepInputMessages = [
+                ...messages,
+                {
+                  role: "user",
+                  content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
+                },
+              ];
+              return { messages: stepInputMessages };
+            }
+            stepInputMessages = messages;
+            return undefined;
+          },
+          onStepEnd: (step) => {
+            steps++;
+            inputTokens += step.usage.inputTokens ?? 0;
+            outputTokens += step.usage.outputTokens ?? 0;
+            recoveryMessages = [...stepInputMessages, ...step.response.messages];
+          },
+        });
+      } catch (error) {
+        if (!firstSignal.aborted) throw error;
+        if (!existsSync(reviewPath) && steps === 0) throw error;
+      }
 
-      let steps = first.steps.length;
-      let inputTokens = first.totalUsage.inputTokens ?? 0;
-      let outputTokens = first.totalUsage.outputTokens ?? 0;
-
-      if (!existsSync(reviewPath) && !abortSignal.aborted) {
-        log("Agent stopped without calling submit_review. Sending one final submission reminder.");
+      if (!existsSync(reviewPath)) {
+        const timedOut = firstSignal.aborted;
+        const remainingMs = Math.max(0, start + deadlineMs - Date.now());
+        // Give recovery its own short grace window so a timeout can still submit an incomplete review.
+        const recoverySignal = AbortSignal.timeout(timedOut ? recoveryGraceMs : Math.max(remainingMs, recoveryGraceMs));
+        log(
+          timedOut
+            ? `Review hit the ${timeoutMinutes}m timeout without calling submit_review. Allowing 2m for a final submission.`
+            : "Agent stopped without calling submit_review. Sending one final submission reminder.",
+        );
+        const reminder = timedOut
+          ? "Time limit reached. Stop investigating and call submit_review now with the evidence you already gathered. Set status to incomplete and list unread code in gaps."
+          : "You ended without calling submit_review. Call submit_review now with your finished review. If coverage is incomplete, set status to incomplete and list unread code in gaps.";
         const recovery = await generateText({
           model,
           instructions: prompt,
-          messages: [
-            ...lastStepMessages,
-            ...(first.steps.at(-1)?.response.messages ?? []),
-            {
-              role: "user",
-              content:
-                "You ended without calling submit_review. Call submit_review now with your finished review. If coverage is incomplete, set status to incomplete and list unread code in gaps.",
-            },
-          ],
+          messages: [...recoveryMessages, { role: "user", content: reminder }],
           tools,
           providerOptions,
           stopWhen: [() => existsSync(reviewPath), stepCountIs(recoverySteps)],
-          abortSignal,
+          abortSignal: recoverySignal,
         });
         steps += recovery.steps.length;
         inputTokens += recovery.totalUsage.inputTokens ?? 0;
