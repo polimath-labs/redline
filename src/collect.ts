@@ -324,7 +324,6 @@ main(async () => {
   const isIncomplete = (body: string) => body.startsWith(`${marker}\n\n## [incomplete] `);
   const lastCompleteIndex = redlineReviews.findLastIndex((review) => !isIncomplete(review.body));
   const lastComplete = lastCompleteIndex >= 0 ? redlineReviews[lastCompleteIndex] : undefined;
-  const latest = redlineReviews.at(-1);
   const incompleteList = redlineReviews.slice(lastCompleteIndex + 1);
   const since = lastComplete?.commit_id;
   const lastBase = /<!-- redline:base (\S+) -->/.exec(lastComplete?.body ?? "")?.[1];
@@ -336,10 +335,6 @@ main(async () => {
   const currentPatch = patchId(prDiff);
   const plan = (): { mode: "full" | "incremental" | "revisit" | "skip"; reason: string } => {
     if (trigger.full) return { mode: "full", reason: "Full review requested." };
-    // Avoid auto-looping when no new commits landed after an earlier review (complete or incomplete).
-    if (!trigger.manual && latest?.commit_id === run.head) {
-      return { mode: "skip", reason: `No new commits since the review of ${latest.commit_id.slice(0, 7)}.` };
-    }
     if (!since) {
       return incompleteList.length > 0
         ? { mode: "full", reason: "Continuing from an incomplete review." }
