@@ -111,6 +111,7 @@ export async function review(): Promise<void> {
     const totals: TokenTotals = { steps: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 };
     let wrapUpSent = false;
     let submitSent = false;
+    let pendingReminder: "wrapUp" | "submit" | undefined;
     const deadlineMs = timeoutMinutes * 60_000;
     const firstSignal = AbortSignal.timeout(deadlineMs);
 
@@ -151,6 +152,13 @@ export async function review(): Promise<void> {
           if (step.finishReason === "error") return;
           streamError = undefined;
           recoveryMessages = [...stepInputMessages, ...step.response.messages];
+          if (pendingReminder === "submit") {
+            submitSent = true;
+            wrapUpSent = true;
+          } else if (pendingReminder === "wrapUp") {
+            wrapUpSent = true;
+          }
+          pendingReminder = undefined;
         },
       });
       await result.consumeStream({
@@ -173,11 +181,11 @@ export async function review(): Promise<void> {
           stopWhen: () => existsSync(reviewPath),
           abortSignal: firstSignal,
           prepareStep: ({ messages }) => {
+            pendingReminder = undefined;
             const minutes = (Date.now() - start) / 60_000;
             const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
             if (minutes >= submitMinutes && !submitSent) {
-              submitSent = true;
-              wrapUpSent = true;
+              pendingReminder = "submit";
               stepInputMessages = [
                 ...messages,
                 {
@@ -188,7 +196,7 @@ export async function review(): Promise<void> {
               return { messages: stepInputMessages };
             }
             if (minutes >= wrapUpMinutes && !wrapUpSent) {
-              wrapUpSent = true;
+              pendingReminder = "wrapUp";
               stepInputMessages = [
                 ...messages,
                 {
@@ -232,6 +240,7 @@ export async function review(): Promise<void> {
           stopWhen: [() => existsSync(reviewPath), isStepCount(recoverySteps)],
           abortSignal: recoverySignal,
           prepareStep: ({ messages }) => {
+            pendingReminder = undefined;
             stepInputMessages = messages;
             return undefined;
           },
