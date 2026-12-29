@@ -211,6 +211,7 @@ export async function review(): Promise<void> {
           },
         });
         if (!outcome.aborted || existsSync(reviewPath)) break;
+        // Step and chunk timeouts abort streamText via onAbort while firstSignal stays un-aborted.
         if (firstSignal.aborted) {
           if (totals.steps === 0) throw outcome.abortReason ?? new Error(`Review timed out after ${timeoutMinutes}m.`);
           break;

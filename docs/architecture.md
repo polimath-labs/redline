@@ -52,7 +52,7 @@ Keeping generated files outside `$GITHUB_WORKSPACE` leaves `git status` clean an
 
 - Every posted review includes `<!-- redline:base <ref> -->` and `<!-- redline:patch <patch-id> -->`, computed with `git patch-id --stable`.
 - On an automatic run after a rebase or base-branch merge, `collect` compares the normalized patch to the last review. If it matches, `collect` skips the LLM run. Manual `/redline review` requests still run.
-- When open PRs chain through `head.ref` and `base.ref`, `collect` writes the ordered chain into `pr.json` under `stack`.
+- When open PRs chain through `headRefName` and `baseRefName`, `collect` writes the ordered chain into `pr.json` under `stack`.
 
 ## Security boundaries
 
