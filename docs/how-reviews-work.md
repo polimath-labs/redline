@@ -42,7 +42,7 @@ flowchart TD
 - **First review.** Redline reviews the full pull request diff against the merge base.
 - **Later pushes.** Redline reviews only the commits added since its last posted review. The reviewer can still read any file in the repository.
 - **Cancellation.** A new push or closing the pull request cancels an in-progress review. If the pull request changes head commit, turns into a draft, or closes while a review runs, Redline skips posting that result.
-- **Checkpoints.** A review only advances the checkpoint after it posts. A failed or cancelled run leaves its commits for the next run.
+- **Checkpoints.** A review advances the checkpoint only after a complete review posts. Failed, cancelled, and `[incomplete]` runs leave their commits for the next run. After an incomplete run, the next run receives that review's summary so it can finish unread code without repeating completed checks.
 - **No-op triggers.** Reopening a pull request or re-running the job with no new commits does not start another review.
 - **Rebases and base merges.** Redline stores a `git patch-id --stable` fingerprint in each posted review. If a rebase or base-branch merge leaves the normalized patch unchanged, Redline skips the automatic review. When the patch changes, or when the base branch changes, Redline runs a full review.
 - **Stacked pull requests.** Redline inspects open pull requests linked by base and head branches. The reviewer receives the ordered stack so it knows which changes belong to this pull request and which sit in parent or child branches.
@@ -51,7 +51,7 @@ flowchart TD
 ### Limits
 
 - Pull requests have no size limit. The reviewer maps the changed files, skims generated bulk, and prioritizes the riskiest code. If code that needed review goes unread before time runs out, the review is marked `[incomplete]`, lists what's left, and gets at least medium merge risk.
-- Reviews stop at `timeout` minutes (`1` to `60`, `15` by default). Redline sends wrap-up and submit reminders before the cutoff (at 10 and 13 minutes for the default 15). Pass `--timeout=<1-60>` to `/redline review` to override the limit for one run.
+- Reviews stop at `timeout` minutes (`1` to `60`, `15` by default). Redline sends wrap-up and submit reminders before the cutoff (at 10 and 13 minutes for the default 15). If time runs out after work has started, Redline allows a 2-minute grace window to submit an `[incomplete]` review. Pass `--timeout=<1-60>` to `/redline review` to override the limit for one run.
 
 ## Gate merges with branch protection
 

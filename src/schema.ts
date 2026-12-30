@@ -34,6 +34,7 @@ export const reviewSchema = Schema.Struct({
     severity: Schema.Literals(["high", "medium", "low"]),
     path: text(500),
     line: positiveInt,
+    side: Schema.optional(Schema.Literals(["RIGHT", "LEFT"])),
     title: text(100),
     problem: text(500),
     fix: text(350),
@@ -80,10 +81,12 @@ export const contextSchema = Schema.Struct({
   mode: Schema.Literals(["full", "incremental", "revisit"]),
   timeout: Schema.optional(timeoutMinutesSchema),
   since: Schema.NullOr(sha),
+  mergeBase: sha,
   baseRef: Schema.String,
   patchId: Schema.optional(Schema.String),
   previous: Schema.Array(previousSchema),
   addedLines: Schema.Record(Schema.String, Schema.Array(positiveInt)),
+  deletedLines: Schema.Record(Schema.String, Schema.Array(positiveInt)),
 });
 
 export const marker = "<!-- redline -->";
@@ -120,10 +123,18 @@ export function validateReview(input: unknown, context: typeof contextSchema.Typ
 
   const seen = new Set<string>();
   for (const finding of report.findings) {
-    const valid = context.addedLines[finding.path];
+    const side = finding.side ?? "RIGHT";
+    const valid = side === "LEFT" ? context.deletedLines[finding.path] : context.addedLines[finding.path];
     if (!valid?.includes(finding.line)) {
-      const hint = valid && valid.length > 0 ? ` (nearest added lines: ${nearestLines(valid, finding.line).join(", ")})` : " (file has no added lines in this PR)";
-      errors.push(`Finding must target an added line: ${finding.path}:${finding.line}${hint}`);
+      const kind = side === "LEFT" ? "deleted" : "added";
+      const deleted = context.deletedLines[finding.path];
+      const hint =
+        valid && valid.length > 0
+          ? ` (nearest ${kind} lines: ${nearestLines(valid, finding.line).join(", ")})`
+          : side === "RIGHT" && deleted && deleted.length > 0
+            ? ` (file has no added lines in this PR; use side="LEFT" on a deleted line, nearest: ${nearestLines(deleted, finding.line).join(", ")})`
+            : ` (file has no ${kind} lines in this PR)`;
+      errors.push(`Finding must target a ${kind} line: ${finding.path}:${finding.line}${hint}`);
     }
     const earlier = context.previous.find((item) => item.path === finding.path && item.title.toLowerCase() === finding.title.toLowerCase());
     if (earlier) errors.push(`Finding ${earlier.id} already reports "${finding.title}" in ${finding.path}. Give its status in previous instead.`);

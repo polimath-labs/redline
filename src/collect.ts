@@ -39,24 +39,66 @@ const threadsQuery = `query($owner: String!, $repo: String!, $pr: Int!, $endCurs
 fragment comments on PullRequestReviewCommentConnection { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }`;
 const heading = /^\*\*(High|Medium|Low) · (.+)\*\*$/m;
 
-const openPullSchema = Schema.Struct({
-  number: Schema.Number,
-  title: Schema.String,
-  head: Schema.Struct({ ref: Schema.String }),
-  base: Schema.Struct({ ref: Schema.String }),
+const openPullsPageSchema = Schema.Struct({
+  data: Schema.Struct({
+    repository: Schema.Struct({
+      pullRequests: Schema.Struct({
+        pageInfo: Schema.Struct({
+          hasNextPage: Schema.Boolean,
+          endCursor: Schema.NullOr(Schema.String),
+        }),
+        nodes: Schema.Array(
+          Schema.Struct({
+            number: Schema.Number,
+            title: Schema.String,
+            headRefName: Schema.String,
+            baseRefName: Schema.String,
+          }),
+        ),
+      }),
+    }),
+  }),
 });
 
-function stackContext(open: (typeof openPullSchema.Type)[], currentPr: number, headRef: string | undefined, baseRef: string) {
+const openPullsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 100, after: $endCursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number title headRefName baseRefName }
+    }
+  }
+}`;
+
+type OpenPull = (typeof openPullsPageSchema.Type)["data"]["repository"]["pullRequests"]["nodes"][number];
+
+// Cap pagination so stack lookup stays fast on repos with hundreds of open PRs.
+async function openPullRequests(repository: string, maxPages = 5): Promise<OpenPull[]> {
+  const [owner, repo] = repository.split("/");
+  const pulls: OpenPull[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const args = ["graphql", "-f", `query=${openPullsQuery}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`];
+    if (cursor) args.push("-f", `endCursor=${cursor}`);
+    const response = await api(args, openPullsPageSchema);
+    const connection = response.data.repository.pullRequests;
+    pulls.push(...connection.nodes);
+    if (!connection.pageInfo.hasNextPage || !connection.pageInfo.endCursor) break;
+    cursor = connection.pageInfo.endCursor;
+  }
+  return pulls;
+}
+
+function stackContext(open: OpenPull[], currentPr: number, headRef: string | undefined, baseRef: string) {
   if (!headRef) return undefined;
-  const byHead = new Map(open.map((item) => [item.head.ref, item]));
-  const byBase = new Map<string, (typeof openPullSchema.Type)[]>();
+  const byHead = new Map(open.map((item) => [item.headRefName, item]));
+  const byBase = new Map<string, OpenPull[]>();
   for (const item of open) {
-    const list = byBase.get(item.base.ref) ?? [];
+    const list = byBase.get(item.baseRefName) ?? [];
     list.push(item);
-    byBase.set(item.base.ref, list);
+    byBase.set(item.baseRefName, list);
   }
 
-  const down: (typeof openPullSchema.Type)[] = [];
+  const down: OpenPull[] = [];
   const seen = new Set<number>([currentPr]);
   let cursor = baseRef;
   while (true) {
@@ -64,26 +106,26 @@ function stackContext(open: (typeof openPullSchema.Type)[], currentPr: number, h
     if (!parent || seen.has(parent.number)) break;
     seen.add(parent.number);
     down.unshift(parent);
-    cursor = parent.base.ref;
+    cursor = parent.baseRefName;
   }
 
-  const up: (typeof openPullSchema.Type)[] = [];
+  const up: OpenPull[] = [];
   const queue = [...(byBase.get(headRef) ?? [])];
   while (queue.length > 0) {
     const child = queue.shift();
     if (!child || seen.has(child.number)) continue;
     seen.add(child.number);
     up.push(child);
-    queue.push(...(byBase.get(child.head.ref) ?? []));
+    queue.push(...(byBase.get(child.headRefName) ?? []));
   }
 
   if (down.length === 0 && up.length === 0) return undefined;
   const self = open.find((item) => item.number === currentPr);
-  const entry = (item: typeof openPullSchema.Type) => ({
+  const entry = (item: OpenPull) => ({
     number: item.number,
     title: item.title,
-    headRef: item.head.ref,
-    baseRef: item.base.ref,
+    headRef: item.headRefName,
+    baseRef: item.baseRefName,
     current: item.number === currentPr,
   });
   return [
@@ -223,25 +265,36 @@ function diffSummary(diff: string, paths: string[]) {
   });
 }
 
-function addedLines(diff: string) {
+function diffLines(diff: string) {
   const added: Record<string, number[]> = {};
-  let lines: number[] = [];
-  let line = 0;
+  const deleted: Record<string, number[]> = {};
+  let path = "";
+  let oldLine = 0;
+  let newLine = 0;
   let header = false;
   for (const entry of diff.split("\n")) {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(entry);
-    if (entry.startsWith("diff --git ")) header = true;
-    else if (header && entry.startsWith("+++ ")) {
-      lines = [];
-      if (entry.startsWith("+++ b/")) added[entry.slice(6).replace(/\t$/, "")] = lines;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(entry);
+    if (entry.startsWith("diff --git ")) {
+      header = true;
+      path = "";
+    } else if (header && entry.startsWith("--- a/")) {
+      // Keeps the base path for deleted files (whose +++ line is /dev/null).
+      path = entry.slice(6).replace(/\t$/, "");
+    } else if (header && entry.startsWith("+++ b/")) {
+      path = entry.slice(6).replace(/\t$/, "");
     } else if (hunk) {
       header = false;
-      line = Number(hunk[1]);
-    } else if (header) continue;
-    else if (entry.startsWith("+")) lines.push(line++);
-    else if (entry.startsWith(" ")) line++;
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+    } else if (header || !path) continue;
+    else if (entry.startsWith("+")) (added[path] ??= []).push(newLine++);
+    else if (entry.startsWith("-")) (deleted[path] ??= []).push(oldLine++);
+    else if (entry.startsWith(" ")) {
+      oldLine++;
+      newLine++;
+    }
   }
-  return added;
+  return { added, deleted };
 }
 
 main(async () => {
@@ -260,14 +313,21 @@ main(async () => {
     reviewThreads(run.repository, run.pr),
     pages(`repos/${run.repository}/issues/${run.pr}/comments?per_page=100`, commentSchema),
     // The stack is extra context, so a failed lookup doesn't stop the review.
-    pages(`repos/${run.repository}/pulls?state=open&per_page=100`, openPullSchema).catch(() => []),
+    openPullRequests(run.repository).catch(() => []),
   ]);
 
-  // The checkpoint is the commit Redline's last posted review covered. Only the workflow's own reviews count.
-  const last = reviews.findLast((review) => review.user?.login === "github-actions[bot]" && review.body?.startsWith(marker) && review.commit_id);
-  const since = last?.commit_id ?? undefined;
-  const lastBase = /<!-- redline:base (\S+) -->/.exec(last?.body ?? "")?.[1];
-  const lastPatch = /<!-- redline:patch ([a-f0-9]{40}) -->/.exec(last?.body ?? "")?.[1];
+  // Only complete workflow reviews advance the checkpoint; incomplete ones pass forward as context.
+  const redlineReviews = reviews.filter(
+    (review): review is typeof commentSchema.Type & { body: string; commit_id: string } =>
+      review.user?.login === "github-actions[bot]" && Boolean(review.body?.startsWith(marker)) && Boolean(review.commit_id),
+  );
+  const isIncomplete = (body: string) => body.startsWith(`${marker}\n\n## [incomplete] `);
+  const lastCompleteIndex = redlineReviews.findLastIndex((review) => !isIncomplete(review.body));
+  const lastComplete = lastCompleteIndex >= 0 ? redlineReviews[lastCompleteIndex] : undefined;
+  const incompleteList = redlineReviews.slice(lastCompleteIndex + 1);
+  const since = lastComplete?.commit_id;
+  const lastBase = /<!-- redline:base (\S+) -->/.exec(lastComplete?.body ?? "")?.[1];
+  const lastPatch = /<!-- redline:patch ([a-f0-9]{40}) -->/.exec(lastComplete?.body ?? "")?.[1];
   const mergeBase = git(["merge-base", run.base, run.head]).trim();
   const diffWith = (start: string, ...flags: string[]) =>
     git(["diff", "--no-ext-diff", "--no-textconv", "--find-renames", ...flags, start, run.head]);
@@ -275,7 +335,11 @@ main(async () => {
   const currentPatch = patchId(prDiff);
   const plan = (): { mode: "full" | "incremental" | "revisit" | "skip"; reason: string } => {
     if (trigger.full) return { mode: "full", reason: "Full review requested." };
-    if (!since) return { mode: "full", reason: "First review of this pull request." };
+    if (!since) {
+      return incompleteList.length > 0
+        ? { mode: "full", reason: "Continuing from an incomplete review." }
+        : { mode: "full", reason: "First review of this pull request." };
+    }
     if (lastBase !== encodeURIComponent(trigger.baseRef)) return { mode: "full", reason: "The base branch changed since the last review." };
     if (since === run.head) {
       return trigger.manual
@@ -295,7 +359,8 @@ main(async () => {
       }
       return { mode: "full", reason: "The branch merged in new commits from the base branch." };
     }
-    return { mode: "incremental", reason: `Changes since ${since.slice(0, 7)}.` };
+    const suffix = incompleteList.length > 0 ? " (continuing from an incomplete review)" : "";
+    return { mode: "incremental", reason: `Changes since ${since.slice(0, 7)}${suffix}.` };
   };
   const { mode, reason } = plan();
   if (mode === "skip") {
@@ -307,6 +372,7 @@ main(async () => {
   const from = mode === "incremental" && since ? since : mergeBase;
   const files = git(["diff", "--name-only", "-z", "--find-renames", from, run.head]).split("\0").filter(Boolean);
   const diff = from === mergeBase ? prDiff : diffWith(from);
+  const { added, deleted } = diffLines(prDiff);
   const relevant = (item: typeof commentSchema.Type) => Boolean(item.body) && item.user?.type === "User";
   const entry = (kind: string) => (item: typeof commentSchema.Type) => ({
     kind,
@@ -322,6 +388,18 @@ main(async () => {
   ].toSorted((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
   const previous = threads.open.map(({ id, thread, severity, title, path, line, url }) => ({ id, thread, severity, title, path, line, url }));
   const stack = stackContext(openPulls, run.pr, pull.head.ref, trigger.baseRef);
+  const incompleteReviews = !trigger.full
+    ? incompleteList.map((review) => ({
+        commit: review.commit_id,
+        at: review.submitted_at ?? review.created_at ?? null,
+        body: review.body.replaceAll(/<!--[\s\S]*?-->/g, "").trim(),
+      }))
+    : [];
+  const lastIncomplete = incompleteReviews.at(-1);
+  const changedSinceIncomplete =
+    lastIncomplete && lastIncomplete.commit !== run.head && isAncestor(lastIncomplete.commit, run.head)
+      ? git(["diff", "--name-only", "-z", "--find-renames", lastIncomplete.commit, run.head]).split("\0").filter(Boolean)
+      : undefined;
 
   rmSync(inputDir, { recursive: true, force: true });
   mkdirSync(inputDir, { recursive: true });
@@ -334,10 +412,12 @@ main(async () => {
     mode,
     ...(trigger.timeout !== undefined ? { timeout: trigger.timeout } : {}),
     since: mode === "incremental" ? since : null,
+    mergeBase,
     baseRef: trigger.baseRef,
     patchId: currentPatch || undefined,
     previous,
-    addedLines: addedLines(prDiff),
+    addedLines: added,
+    deletedLines: deleted,
   });
   const toPromptFinding = ({ severity, title, problem, path, line, url, replies }: FindingThread) => ({
     severity,
@@ -353,6 +433,8 @@ main(async () => {
     description: pull.body,
     review: { mode, reason, since: mode === "incremental" ? since : null, mergeBase },
     ...(stack ? { stack } : {}),
+    ...(incompleteReviews.length > 0 ? { incompleteReviews } : {}),
+    ...(changedSinceIncomplete ? { changedSinceIncomplete } : {}),
     files: diffSummary(diff, files),
     previousFindings: threads.open.map((finding) => ({ id: finding.id, ...toPromptFinding(finding) })),
     closedFindings: threads.closed.map(toPromptFinding),

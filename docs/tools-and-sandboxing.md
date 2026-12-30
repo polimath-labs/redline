@@ -59,7 +59,7 @@ How `setup` runs:
 - Redline runs `setup` inside the chosen Docker image (`ghcr.io/polimath-labs/redline-sandbox` when `sandbox_image` is empty) with network access enabled.
 - The container runs as the runner's `uid:gid` with `--read-only`, `--cap-drop=ALL`, and `--security-opt=no-new-privileges`. `/repo`, `/home/redline`, and a 1 GiB `/tmp` tmpfs are writable.
 - Redline strips `GITHUB_TOKEN`, `GH_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, and all provider API keys before starting `setup`. Neither `input/` nor `state/` is mounted.
-- Redline prepends `/home/redline/.local/bin`, `/home/redline/.bun/bin`, `/home/redline/.cargo/bin`, and `/home/redline/bin` to `PATH`, and sets `CARGO_HOME=/home/redline/.cargo`.
+- Redline prepends `/home/redline/.local/bin`, `/home/redline/.bun/bin`, `/home/redline/.cargo/bin`, `/home/redline/go/bin`, and `/home/redline/bin` to `PATH`, and sets `CARGO_HOME=/home/redline/.cargo` and `GOPATH=/home/redline/go`.
 - Because `setup` runs as a non-root user on a read-only root filesystem, it cannot run `apt-get`. Install user-space tools into `/home/redline` and dependencies into `/repo`.
 - Pass flags that disable package lifecycle scripts, such as `--ignore-scripts`, so untrusted lockfiles cannot run postinstall hooks.
 - `setup` requires Docker and fails the run if Docker is unavailable or the command exits non-zero.
@@ -79,7 +79,7 @@ Docker container             --network=none, --read-only, runner uid:gid
 - `--network=none` blocks all inbound and outbound network traffic. Loopback (`localhost`) still works inside the container.
 - `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, and `--user` set to the runner's `uid:gid` lock down the container.
 - Docker limits the container to 2 GiB RAM, 2 CPUs, and 256 PIDs. Commands default to a 120s timeout (120s max), and output keeps head and tail up to 32 KiB.
-- Redline sets `HOME=/home/redline`, `TMPDIR=/tmp`, `CARGO_HOME=/home/redline/.cargo`, `XDG_CACHE_HOME=/tmp/.cache`, `XDG_CONFIG_HOME=/tmp/.config`, and `PYTHONDONTWRITEBYTECODE=1`.
+- Redline sets `HOME=/home/redline`, `TMPDIR=/tmp`, `CARGO_HOME=/home/redline/.cargo`, `GOPATH=/home/redline/go`, `XDG_CACHE_HOME=/tmp/.cache`, `XDG_CONFIG_HOME=/tmp/.config`, and `PYTHONDONTWRITEBYTECODE=1`.
 - Private state files in `$RUNNER_TEMP/redline/state/` never enter the container. No tokens or API keys enter its environment.
 
 If Docker is unavailable or fails to start during `review`, Redline logs a notice and reviews with `read`, `glob`, and `grep` only.
@@ -118,7 +118,7 @@ Copy a ready-made workflow from [`examples/`](../examples/), or pick an image th
 | Python with `uv` | default (`redline-sandbox`) | Install `uv` and run `uv sync --frozen --no-install-project` | [`examples/python.yml`](../examples/python.yml) |
 | Node.js | `node:24-bookworm` | `npm ci --ignore-scripts` | [`examples/node.yml`](../examples/node.yml) |
 | Rust | `rust:1-slim` | `cargo fetch --locked` | [`examples/rust.yml`](../examples/rust.yml) |
-| Go | `golang:1.24` | `go mod vendor` | none yet |
+| Go | `golang:1-bookworm` | `go mod download` | [`examples/go.yml`](../examples/go.yml) |
 
 - `node:24-bookworm` ships `git`, `python3`, `node`, and `npm`. Use `node:24-bookworm-slim` for a smaller pull if you don't need `git` or `python3`.
 - `rust:1-slim` does not ship `git` or `python3`. For offline compilation checks, direct Cargo's build directory to `/tmp`, such as `CARGO_TARGET_DIR=/tmp/target cargo check --offline`.

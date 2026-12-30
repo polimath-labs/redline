@@ -74,7 +74,11 @@ runs:
           base="https://github.com/polimath-labs/redline/releases/download/$TAG"
           curl --fail --location --silent --show-error --retry 3 "$base/redline.mjs" -o "$dir/redline.mjs"
           curl --fail --location --silent --show-error --retry 3 "$base/checksums.txt" -o "$dir/checksums.txt"
-          (cd "$dir" && sha256sum -c checksums.txt)
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$dir" && sha256sum -c checksums.txt)
+          else
+            (cd "$dir" && shasum -a 256 -c checksums.txt)
+          fi
         fi
         echo "path=$dir/redline.mjs" >> "$GITHUB_OUTPUT"
 

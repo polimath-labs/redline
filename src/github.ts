@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,101 @@ export function output(name: string, value: string) {
 
 export function command(program: string, args: string[], input?: string) {
   return execFileSync(program, args, { input, encoding: "utf8", stdio: "pipe", maxBuffer: 50 * 1024 * 1024, timeout: 120_000 });
+}
+
+export type ProcessResult = {
+  stdout: string;
+  stderr: string;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  aborted: boolean;
+  error?: Error;
+};
+
+// Async spawn so parallel tool calls run concurrently and respect AbortSignal without blocking the event loop.
+export function runProcess(
+  program: string,
+  args: string[],
+  options: { cwd?: string; timeoutMs: number; maxBuffer: number; abortSignal?: AbortSignal },
+): Promise<ProcessResult> {
+  return new Promise((resolve) => {
+    if (options.abortSignal?.aborted) {
+      resolve({ stdout: "", stderr: "", status: null, signal: null, timedOut: false, aborted: true });
+      return;
+    }
+    const child = spawn(program, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let timedOut = false;
+    let aborted = false;
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const killChild = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 3_000);
+      killTimer.unref();
+    };
+
+    const onAbort = () => {
+      aborted = true;
+      killChild();
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killChild();
+    }, options.timeoutMs);
+    timer.unref();
+    options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const collect = (chunks: Buffer[], getBytes: () => number, setBytes: (n: number) => void) => (chunk: Buffer) => {
+      const current = getBytes();
+      if (current >= options.maxBuffer) return;
+      const room = options.maxBuffer - current;
+      const part = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
+      chunks.push(part);
+      setBytes(current + part.byteLength);
+    };
+    child.stdout.on("data", collect(stdoutChunks, () => stdoutBytes, (n) => (stdoutBytes = n)));
+    child.stderr.on("data", collect(stderrChunks, () => stderrBytes, (n) => (stderrBytes = n)));
+
+    const finish = (result: ProcessResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      options.abortSignal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+
+    child.on("error", (error) => {
+      finish({
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        status: null,
+        signal: null,
+        timedOut,
+        aborted,
+        error,
+      });
+    });
+
+    child.on("close", (status, signal) => {
+      finish({
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        status,
+        signal,
+        timedOut,
+        aborted,
+      });
+    });
+  });
 }
 
 // Async, so callers can send independent requests together.

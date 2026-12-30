@@ -35,13 +35,14 @@ main(async () => {
   const posted = new Set((await pages(`${endpoint}/comments?per_page=100`, commentSchema)).map((item) => item.body));
   const location = (finding: Finding) => {
     const path = finding.path.split("/").map(encodeURIComponent).join("/").replaceAll("(", "%28").replaceAll(")", "%29");
-    return `[\`${cell(finding.path.split("/").at(-1) ?? finding.path)}:${finding.line}\`](https://github.com/${context.repository}/blob/${context.head}/${path}#L${finding.line})`;
+    const ref = finding.side === "LEFT" ? context.mergeBase : context.head;
+    return `[\`${cell(finding.path.split("/").at(-1) ?? finding.path)}:${finding.line}\`](https://github.com/${context.repository}/blob/${ref}/${path}#L${finding.line})`;
   };
   const comments = report.findings
     .map((finding) => ({
       path: finding.path,
       line: finding.line,
-      side: "RIGHT",
+      side: finding.side ?? "RIGHT",
       body: `${marker}\n**${label[finding.severity]} · ${safeText(finding.title)}**\n\n${explain(finding)}`,
     }))
     .filter((comment) => !posted.has(comment.body));

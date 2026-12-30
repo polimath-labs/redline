@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { homeDir, log, main } from "./github";
+import { homeDir, log, main, runProcess } from "./github";
 import { errorMessage } from "./schema";
 
 export const DEFAULT_SANDBOX_IMAGE = "ghcr.io/polimath-labs/redline-sandbox";
@@ -12,10 +12,11 @@ const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_TIMEOUT_SECONDS = 120;
 const SETUP_TIMEOUT_MS = 600_000;
 const SANDBOX_HOME = "/home/redline";
-const SANDBOX_PATH_PREFIX = `${SANDBOX_HOME}/.local/bin:${SANDBOX_HOME}/.bun/bin:${SANDBOX_HOME}/.cargo/bin:${SANDBOX_HOME}/bin`;
+const SANDBOX_PATH_PREFIX = `${SANDBOX_HOME}/.local/bin:${SANDBOX_HOME}/.bun/bin:${SANDBOX_HOME}/.cargo/bin:${SANDBOX_HOME}/go/bin:${SANDBOX_HOME}/bin`;
 
 const SETUP_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; if command -v bash >/dev/null 2>&1; then exec bash -eo pipefail -c -- "$1"; else exec sh -e -c -- "$1"; fi`;
-const SHELL_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; exec sh -c -- "$1"`;
+// Enforce timeouts inside the container so killing docker exec never leaves orphan processes running.
+const SHELL_WRAPPER = `export PATH="${SANDBOX_PATH_PREFIX}:$PATH"; if timeout -k 1 1 true >/dev/null 2>&1; then exec timeout -k 5 "$2" sh -c -- "$1"; else exec sh -c -- "$1"; fi`;
 
 function sliceUtf8Start(buf: Buffer, maxBytes: number): string {
   let end = Math.min(maxBytes, buf.byteLength);
@@ -76,6 +77,8 @@ export function runSetup(image: string, command: string, repoRoot: string, sandb
       "TMPDIR=/tmp",
       "-e",
       `CARGO_HOME=${SANDBOX_HOME}/.cargo`,
+      "-e",
+      `GOPATH=${SANDBOX_HOME}/go`,
       "-e",
       "GIT_CONFIG_NOSYSTEM=1",
       "-e",
@@ -151,6 +154,8 @@ export function startSandbox(image: string, repoRoot: string, inputDir: string, 
         "-e",
         `CARGO_HOME=${SANDBOX_HOME}/.cargo`,
         "-e",
+        `GOPATH=${SANDBOX_HOME}/go`,
+        "-e",
         "XDG_CACHE_HOME=/tmp/.cache",
         "-e",
         "XDG_CONFIG_HOME=/tmp/.config",
@@ -186,13 +191,21 @@ export function startSandbox(image: string, repoRoot: string, inputDir: string, 
   }
 }
 
-export function runInSandbox(container: string, command: string, timeoutSeconds: number = DEFAULT_TIMEOUT_SECONDS): string {
-  const result = spawnSync("docker", ["exec", container, "sh", "-c", SHELL_WRAPPER, "_", command], {
-    encoding: "utf8",
-    timeout: Math.min(Math.max(timeoutSeconds, 1), MAX_TIMEOUT_SECONDS) * 1000,
+export async function runInSandbox(
+  container: string,
+  command: string,
+  timeoutSeconds: number = DEFAULT_TIMEOUT_SECONDS,
+  abortSignal?: AbortSignal,
+): Promise<string> {
+  const clamped = Math.min(Math.max(Math.trunc(timeoutSeconds), 1), MAX_TIMEOUT_SECONDS);
+  const result = await runProcess("docker", ["exec", container, "sh", "-c", SHELL_WRAPPER, "_", command, String(clamped)], {
+    timeoutMs: (clamped + 10) * 1000,
     maxBuffer: 4 * 1024 * 1024,
+    abortSignal,
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+  if (result.aborted) return "Command aborted.";
+  if (result.timedOut || result.status === 124) return truncate(`Command timed out after ${clamped}s.\n${output}`.trim());
   if (result.error) return truncate(`Command failed (${result.error.message}).\n${output}`.trim());
   if (result.status !== 0) return truncate(`Exit code ${result.status}.\n${output}`.trim());
   return truncate(output || "(no output)");
