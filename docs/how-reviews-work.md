@@ -43,7 +43,7 @@ flowchart TD
 - **Later pushes.** Redline reviews only the commits added since its last posted review. The reviewer can still read any file in the repository.
 - **Cancellation.** A new push or closing the pull request cancels an in-progress review. If the pull request changes head commit, turns into a draft, or closes while a review runs, Redline skips posting that result.
 - **Checkpoints.** A review advances the checkpoint only after a complete review posts. Failed, cancelled, and `[incomplete]` runs leave their commits for the next run. After an incomplete run, the next run receives that review's summary so it can finish unread code without repeating completed checks.
-- **No-op triggers.** Reopening a pull request or re-running the job with no new commits does not start another review.
+- **No-op triggers.** After a complete review posts, reopening a pull request or re-running the job with no new commits does not start another review.
 - **Rebases and base merges.** Redline stores a `git patch-id --stable` fingerprint in each posted review. If a rebase or base-branch merge leaves the normalized patch unchanged, Redline skips the automatic review. When the patch changes, or when the base branch changes, Redline runs a full review.
 - **Stacked pull requests.** Redline inspects open pull requests linked by base and head branches. The reviewer receives the ordered stack so it knows which changes belong to this pull request and which sit in parent or child branches.
 - **Skipped pull requests.** Redline skips draft, closed, and fork pull requests. A fork pull request could hide prompt injections that try to leak your API key.

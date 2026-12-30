@@ -1,26 +1,109 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { generateText, type ModelMessage, stepCountIs } from "ai";
+import { isStepCount, type LanguageModelUsage, type ModelMessage, streamText } from "ai";
 import { homeDir, inputDir, log, main, stateDir } from "./github";
 import prompt from "./prompts/review.md" with { type: "text" };
 import { resolveModel } from "./providers";
 import { resolveSandboxImage, startSandbox, stopSandbox } from "./sandbox";
-import { contextSchema, parseTimeout, readJson } from "./schema";
+import { contextSchema, errorMessage, parseTimeout, readJson } from "./schema";
 import { glob, grep, read, shell, submitReview } from "./tools";
 
 const recoverySteps = 5;
 const recoveryGraceMs = 2 * 60_000;
+const streamRetries = 2;
+const stepTimeouts = { firstChunkMs: 180_000, chunkMs: 120_000, stepMs: 360_000 };
 
-const providerOptions = {
-  anthropic: {
-    cacheControl: { type: "ephemeral" as const },
-  },
+type UsageTotals = {
+  steps: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  reasoning: number;
 };
+
+function addUsage(totals: UsageTotals, usage: LanguageModelUsage): void {
+  totals.steps++;
+  totals.input += usage.inputTokens ?? 0;
+  totals.cacheRead += usage.inputTokenDetails.cacheReadTokens ?? 0;
+  totals.cacheWrite += usage.inputTokenDetails.cacheWriteTokens ?? 0;
+  totals.output += usage.outputTokens ?? 0;
+  totals.reasoning += usage.outputTokenDetails.reasoningTokens ?? 0;
+}
+
+function formatUsage(totals: UsageTotals): string {
+  const cacheDetails: string[] = [];
+  if (totals.cacheRead > 0) cacheDetails.push(`${totals.cacheRead} cached`);
+  if (totals.cacheWrite > 0) cacheDetails.push(`${totals.cacheWrite} cache-write`);
+  const input = cacheDetails.length > 0 ? `${totals.input} in (${cacheDetails.join(", ")})` : `${totals.input} in`;
+  const output = totals.reasoning > 0 ? `${totals.output} out (${totals.reasoning} reasoning)` : `${totals.output} out`;
+  return `${input} / ${output} tokens`;
+}
 
 function readAttachment(filename: string, heading: string): string {
   const path = join(inputDir, filename);
   if (!existsSync(path)) return "";
   return `## ${heading} (${filename})\n\n${readFileSync(path, "utf8").trim()}`;
+}
+
+function buildUserPrompt(pr: number, timeoutMinutes: number): string {
+  return [
+    `Review PR #${pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
+    `You have up to ${timeoutMinutes} minutes. Plan your work around that limit.`,
+    readAttachment("instructions.md", "Team review rules from base branch"),
+    readAttachment("request.md", "Maintainer review request"),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function buildProviderOptions(sessionId: string) {
+  const shortCacheKey = `redline-${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}`;
+  return {
+    anthropic: { cacheControl: { type: "ephemeral" as const } },
+    gateway: { sessionId: shortCacheKey, caching: "auto" as const },
+    openai: { promptCacheKey: shortCacheKey },
+    xai: { promptCacheKey: shortCacheKey },
+  };
+}
+
+function createTimeoutReminders(startMs: number, timeoutMinutes: number) {
+  const wrapUpMinutes = Math.max(timeoutMinutes - 5, timeoutMinutes * (2 / 3));
+  const submitMinutes = Math.max(timeoutMinutes - 2, timeoutMinutes * 0.85);
+  let wrapUpSent = false;
+  let submitSent = false;
+
+  return ({ messages }: { messages: ModelMessage[] }) => {
+    const minutes = (Date.now() - startMs) / 60_000;
+    const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
+    if (minutes >= submitMinutes && !submitSent) {
+      submitSent = true;
+      wrapUpSent = true;
+      return {
+        messages: [
+          ...messages,
+          {
+            role: "user" as const,
+            content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
+          },
+        ],
+      };
+    }
+    if (minutes >= wrapUpMinutes && !wrapUpSent) {
+      wrapUpSent = true;
+      return {
+        messages: [
+          ...messages,
+          {
+            role: "user" as const,
+            content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
+          },
+        ],
+      };
+    }
+    return undefined;
+  };
 }
 
 export async function review(): Promise<void> {
@@ -30,25 +113,16 @@ export async function review(): Promise<void> {
     rmSync(reviewPath, { force: true });
     const modelSpec = process.env.MODEL;
     if (!modelSpec) throw new Error("No model set. Set the model input in provider/model format.");
-    const model = resolveModel(modelSpec, `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`);
-    const configuredTimeout = parseTimeout(process.env.TIMEOUT);
-    const timeoutMinutes = context.timeout ?? configuredTimeout;
-    const wrapUpMinutes = Math.max(timeoutMinutes - 5, timeoutMinutes * (2 / 3));
-    const submitMinutes = Math.max(timeoutMinutes - 2, timeoutMinutes * 0.85);
-    const start = Date.now();
+
+    const sessionId = `redline-${context.repository}-${context.pr}-${context.head.slice(0, 7)}-${Date.now()}`;
+    const providerOptions = buildProviderOptions(sessionId);
+    const model = resolveModel(modelSpec, sessionId);
+    const timeoutMinutes = context.timeout ?? parseTimeout(process.env.TIMEOUT);
+    const timeoutMs = timeoutMinutes * 60_000;
+    const startMs = Date.now();
     const sandboxImage = resolveSandboxImage(process.env.SANDBOX_IMAGE, Boolean(process.env.REDLINE_SETUP?.trim()));
     const container = startSandbox(sandboxImage, process.cwd(), inputDir, homeDir, timeoutMinutes);
 
-    const userPrompt = [
-      `Review PR #${context.pr}. Start with /review/pr.json and /review/diff.patch. Submit the result with submit_review.`,
-      `You have up to ${timeoutMinutes} minutes. Plan your work around that limit.`,
-      readAttachment("instructions.md", "Team review rules from base branch"),
-      readAttachment("request.md", "Maintainer review request"),
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-
-    // The model only sees shell when the sandbox started.
     const tools = {
       read,
       glob,
@@ -57,99 +131,101 @@ export async function review(): Promise<void> {
       ...(container ? { shell: shell(container) } : {}),
     };
 
-    const initialMessages: ModelMessage[] = [{ role: "user", content: userPrompt }];
-    let stepInputMessages: ModelMessage[] = initialMessages;
-    let recoveryMessages: ModelMessage[] = initialMessages;
-    let steps = 0;
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let wrapUpSent = false;
-    let submitSent = false;
-    const deadlineMs = timeoutMinutes * 60_000;
-    const firstSignal = AbortSignal.timeout(deadlineMs);
+    const isSubmitted = () => existsSync(reviewPath);
+    const totals: UsageTotals = { steps: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 };
+
+    async function runPass(options: {
+      messages: ModelMessage[];
+      abortSignal: AbortSignal;
+      maxSteps?: number;
+      prepareStep?: Parameters<typeof streamText<typeof tools>>[0]["prepareStep"];
+    }) {
+      let committed = options.messages;
+      let stepInput = options.messages;
+      let fatalError: unknown;
+      let aborted = false;
+      let abortReason: unknown;
+
+      const result = streamText({
+        model,
+        instructions: prompt,
+        messages: options.messages,
+        tools,
+        providerOptions,
+        stopWhen: options.maxSteps ? [isSubmitted, isStepCount(options.maxSteps)] : isSubmitted,
+        abortSignal: options.abortSignal,
+        timeout: stepTimeouts,
+        streamRetries,
+        prepareStep: async (step) => {
+          const override = await options.prepareStep?.(step);
+          stepInput = override?.messages ?? step.messages;
+          return override;
+        },
+        onError: ({ error }) => {
+          fatalError = error;
+        },
+        onStepError: ({ error }) => {
+          fatalError = error;
+        },
+        onAbort: ({ reason }) => {
+          aborted = true;
+          abortReason = reason;
+        },
+        onStepEnd: (step) => {
+          addUsage(totals, step.usage);
+          if (step.finishReason === "error") return;
+          fatalError = undefined;
+          committed = [...stepInput, ...step.response.messages];
+        },
+      });
+
+      await result.consumeStream({
+        onError: (error) => {
+          fatalError ??= error;
+        },
+      });
+
+      if (!isSubmitted() && !aborted && fatalError !== undefined) throw fatalError;
+      return { aborted, abortReason, messages: committed };
+    }
 
     try {
-      try {
-        await generateText({
-          model,
-          instructions: prompt,
-          messages: initialMessages,
-          tools,
-          providerOptions,
-          stopWhen: () => existsSync(reviewPath),
-          abortSignal: firstSignal,
-          prepareStep: ({ messages }) => {
-            const minutes = (Date.now() - start) / 60_000;
-            const clock = `${minutes.toFixed(1)} min elapsed (limit ${timeoutMinutes} min)`;
-            if (minutes >= submitMinutes && !submitSent) {
-              submitSent = true;
-              wrapUpSent = true;
-              stepInputMessages = [
-                ...messages,
-                {
-                  role: "user",
-                  content: `${clock}. Stop investigating and call submit_review now with the evidence you already gathered. If coverage is incomplete, set status to incomplete and list unread code in gaps.`,
-                },
-              ];
-              return { messages: stepInputMessages };
-            }
-            if (minutes >= wrapUpMinutes && !wrapUpSent) {
-              wrapUpSent = true;
-              stepInputMessages = [
-                ...messages,
-                {
-                  role: "user",
-                  content: `${clock}. Stop starting new investigations and finish checking your remaining candidates so you can call submit_review soon.`,
-                },
-              ];
-              return { messages: stepInputMessages };
-            }
-            stepInputMessages = messages;
-            return undefined;
-          },
-          onStepEnd: (step) => {
-            steps++;
-            inputTokens += step.usage.inputTokens ?? 0;
-            outputTokens += step.usage.outputTokens ?? 0;
-            recoveryMessages = [...stepInputMessages, ...step.response.messages];
-          },
-        });
-      } catch (error) {
-        if (!firstSignal.aborted) throw error;
-        if (!existsSync(reviewPath) && steps === 0) throw error;
+      const first = await runPass({
+        messages: [{ role: "user", content: buildUserPrompt(context.pr, timeoutMinutes) }],
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        prepareStep: createTimeoutReminders(startMs, timeoutMinutes),
+      });
+
+      if (first.aborted && !isSubmitted() && totals.steps === 0) {
+        throw first.abortReason ?? new Error(`Review timed out after ${timeoutMinutes}m.`);
       }
 
-      if (!existsSync(reviewPath)) {
-        const timedOut = firstSignal.aborted;
-        const remainingMs = Math.max(0, start + deadlineMs - Date.now());
-        // Give recovery its own short grace window so a timeout can still submit an incomplete review.
-        const recoverySignal = AbortSignal.timeout(timedOut ? recoveryGraceMs : Math.max(remainingMs, recoveryGraceMs));
+      if (!isSubmitted()) {
+        const remainingMs = Math.max(0, startMs + timeoutMs - Date.now());
+        const graceMs = first.aborted ? recoveryGraceMs : Math.max(remainingMs, recoveryGraceMs);
+        const reason = first.abortReason !== undefined ? errorMessage(first.abortReason) : `timeout after ${timeoutMinutes}m`;
         log(
-          timedOut
-            ? `Review hit the ${timeoutMinutes}m timeout without calling submit_review. Allowing 2m for a final submission.`
+          first.aborted
+            ? `Review stopped early (${reason}). Allowing 2m for a final submission.`
             : "Agent stopped without calling submit_review. Sending one final submission reminder.",
         );
-        const reminder = timedOut
-          ? "Time limit reached. Stop investigating and call submit_review now with the evidence you already gathered. Set status to incomplete and list unread code in gaps."
+        const reminder = first.aborted
+          ? "Time limit reached. Stop investigating and call submit_review now with what you already proved. Set status to incomplete and list unread code in gaps."
           : "You ended without calling submit_review. Call submit_review now with your finished review. If coverage is incomplete, set status to incomplete and list unread code in gaps.";
-        const recovery = await generateText({
-          model,
-          instructions: prompt,
-          messages: [...recoveryMessages, { role: "user", content: reminder }],
-          tools,
-          providerOptions,
-          stopWhen: [() => existsSync(reviewPath), stepCountIs(recoverySteps)],
-          abortSignal: recoverySignal,
+        const recovery = await runPass({
+          messages: [...first.messages, { role: "user", content: reminder }],
+          abortSignal: AbortSignal.timeout(graceMs),
+          maxSteps: recoverySteps,
         });
-        steps += recovery.steps.length;
-        inputTokens += recovery.totalUsage.inputTokens ?? 0;
-        outputTokens += recovery.totalUsage.outputTokens ?? 0;
+        if (!isSubmitted() && recovery.aborted) {
+          throw recovery.abortReason ?? new Error("Recovery timed out before submitting a review.");
+        }
       }
 
-      const seconds = Math.round((Date.now() - start) / 1000);
-      log(`Review session finished in ${seconds}s (${steps} steps, ${inputTokens} in / ${outputTokens} out tokens, model ${modelSpec}).`);
+      const seconds = Math.round((Date.now() - startMs) / 1000);
+      log(`Review session finished in ${seconds}s (${totals.steps} steps, ${formatUsage(totals)}, model ${modelSpec}).`);
 
-      if (!existsSync(reviewPath)) throw new Error("The agent ended without submitting a review.");
+      if (!isSubmitted()) throw new Error("The agent ended without submitting a review.");
     } finally {
       if (container) stopSandbox(container);
     }

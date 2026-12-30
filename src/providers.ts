@@ -1,6 +1,6 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createDeepSeek } from "@ai-sdk/deepseek";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createGoogle } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -39,7 +39,7 @@ const providers: Record<string, (model: string, sessionId: string) => LanguageMo
   },
 
   google(model) {
-    const google = createGoogleGenerativeAI({ apiKey: env("GOOGLE_GENERATIVE_AI_API_KEY") });
+    const google = createGoogle({ apiKey: env("GOOGLE_GENERATIVE_AI_API_KEY") });
     return google(model);
   },
 
@@ -48,6 +48,7 @@ const providers: Record<string, (model: string, sessionId: string) => LanguageMo
       name: "openrouter",
       baseURL: "https://openrouter.ai/api/v1",
       apiKey: env("OPENROUTER_API_KEY"),
+      includeUsage: true,
     });
     return openrouter(model);
   },
@@ -77,6 +78,7 @@ const providers: Record<string, (model: string, sessionId: string) => LanguageMo
       name: "openai-compatible",
       baseURL: env("OPENAI_BASE_URL"),
       apiKey: process.env.OPENAI_API_KEY?.trim() || "unused",
+      includeUsage: true,
     });
     return compatible(model);
   },
